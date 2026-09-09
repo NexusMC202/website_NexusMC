@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 
 type Plan = { id:string; display_name:string; description:string; price_minor:number; currency:string; period:string; badge:string; accent_color:string; benefits:string[] };
-type Product = { id:string; display_name:string; description:string; price_minor:number; currency:string; category:string; rarity:string; storeStatus:string; owned:boolean; metadata:Record<string,unknown> };
+type Product = { id:string; display_name:string; description:string; price_minor:number; currency:string; category:string; rarity:string; permanent:number; storeStatus:string; owned:boolean; metadata:Record<string,unknown> };
 type DisplayCurrency = "KGS" | "RUB" | "USD" | "EUR";
 
 const CURRENCIES: Array<{ id:DisplayCurrency; title:string }> = [
   { id:"KGS", title:"СОМ" }, { id:"RUB", title:"₽ RUB" }, { id:"USD", title:"$ USD" }, { id:"EUR", title:"€ EUR" },
 ];
 const KGS_RATE: Record<DisplayCurrency, number> = { KGS:1, RUB:0.97, USD:0.0114, EUR:0.0098 };
-const CATEGORY_NAMES: Record<string,string> = { ALL:"ВСЕ ТОВАРЫ", ВСЕ:"ВСЕ ТОВАРЫ", BADGES:"БЕЙДЖИ", NAME_COLORS:"ЦВЕТА НИКА", NAME_GRADIENTS:"ГРАДИЕНТЫ НИКА", PROFILE_BACKGROUNDS:"ФОНЫ ПРОФИЛЯ", SEASONAL:"СЕЗОННОЕ", TAGS:"ТЕГИ" };
+const CATEGORY_NAMES: Record<string,string> = { ALL:"ВСЕ ТОВАРЫ", ВСЕ:"ВСЕ ТОВАРЫ", BADGES:"БЕЙДЖИ", NAME_COLORS:"ЦВЕТА НИКА", NAME_GRADIENTS:"ГРАДИЕНТЫ НИКА", PROFILE_BACKGROUNDS:"ФОНЫ ПРОФИЛЯ", SEASONAL:"СЕЗОННОЕ", TAGS:"ТЕГИ", GEARMORPH_BLOCKS:"БЛОКИ GEARMORPH" };
 
 function money(value:number, _sourceCurrency:string, target:DisplayCurrency) {
   const converted = value * KGS_RATE[target] / 100;
@@ -48,5 +48,5 @@ export function CosmeticCards({ currency="KGS" }:{ currency?:DisplayCurrency }) 
   const categories=useMemo(()=>["ВСЕ",...Array.from(new Set(products.map(p=>p.category)))],[products]);
   const visible=category==="ВСЕ"?products:products.filter(product=>product.category===category);
   const choose=(next:string)=>{ setCategory(next); setFilterOpen(false); };
-  return <section className="cosmetic-store"><header><div><p>COSMETICS / ONE-TIME PURCHASE</p><h2>КОСМЕТИКА</h2></div><div className="store-filter-control"><button className={filterOpen?"active":""} onClick={()=>setFilterOpen(value=>!value)} aria-expanded={filterOpen}><b>▼</b> ФИЛЬТР <span>{CATEGORY_NAMES[category]||category}</span></button>{filterOpen&&<nav className="store-filter-menu">{categories.map(item=><button className={item===category?"active":""} onClick={()=>choose(item)} key={item}>{CATEGORY_NAMES[item]||item}</button>)}</nav>}</div></header>{message&&<p className="store-message">{message}</p>}<div>{visible.map(product=><article className={`rarity-${product.rarity.toLowerCase()}`} key={product.id}><small>{product.rarity} · {CATEGORY_NAMES[product.category]||product.category}</small><div className="product-preview" style={typeof product.metadata.gradient==="string"?{background:product.metadata.gradient}:undefined}/><h3>{product.display_name}</h3><p>{product.description}</p><strong>{money(product.price_minor,product.currency,currency)}</strong><button disabled={product.owned||product.storeStatus!=="AVAILABLE"} onClick={()=>checkout({productId:product.id}).catch(e=>setMessage(e.message))}>{product.owned?"КУПЛЕНО":product.storeStatus==="COMING_SOON"?"СКОРО":"КУПИТЬ ↗"}</button></article>)}</div></section>;
+  return <section className="cosmetic-store"><header><div><p>NEXUS STORE / ONE-TIME PURCHASE</p><h2>ТОВАРЫ И УСЛУГИ</h2></div><div className="store-filter-control"><button className={filterOpen?"active":""} onClick={()=>setFilterOpen(value=>!value)} aria-expanded={filterOpen}><b>▼</b> ФИЛЬТР <span>{CATEGORY_NAMES[category]||category}</span></button>{filterOpen&&<nav className="store-filter-menu">{categories.map(item=><button className={item===category?"active":""} onClick={()=>choose(item)} key={item}>{CATEGORY_NAMES[item]||item}</button>)}</nav>}</div></header>{message&&<p className="store-message">{message}</p>}<div>{visible.map(product=><article className={`rarity-${product.rarity.toLowerCase()}`} key={product.id}><small>{product.rarity} · {CATEGORY_NAMES[product.category]||product.category}</small><div className="product-preview" style={typeof product.metadata.gradient==="string"?{background:product.metadata.gradient}:undefined}/><h3>{product.display_name}</h3><p>{product.description}</p><strong>{money(product.price_minor,product.currency,currency)}</strong><button disabled={product.owned||product.storeStatus!=="AVAILABLE"} onClick={()=>checkout({productId:product.id}).catch(e=>setMessage(e.message))}>{product.owned?"КУПЛЕНО":product.storeStatus==="COMING_SOON"?"СКОРО":"КУПИТЬ ↗"}</button></article>)}</div></section>;
 }
