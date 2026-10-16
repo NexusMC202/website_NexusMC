@@ -1,149 +1,870 @@
 "use client";
+import {useCosmeticOperations} from './use-cosmetic-operations';
+import {cosmeticOperationMessage} from './cosmetic-journal';
+import {useI18n} from '../i18n/provider';
+
 
 import Link from "next/link";
-import { ChangeEvent, useEffect, useState } from "react";
-import { SiteHeader } from "../components";
-import { CosmeticCards, SubscriptionCards } from "../subscription-cards";
+import {
+  ChangeEvent,
+  CSSProperties,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import type { TagStyle } from "../../db/tagStyle";
+
+import { CosmeticCards } from "../subscription-cards";
+import {
+  ColorField,
+  GradientDirection,
+  GradientEditor,
+  GradientStopValue,
+  SegmentedControl,
+} from "./appearance-controls";
 import { SkinViewer3D } from "./skin-viewer";
+import { TagEditor } from "./tag-editor";
 
 type SkinModel = "default" | "slim";
 type NameStyleMode = "NONE" | "COLOR" | "GRADIENT" | "RAINBOW";
 type NameGlyph = "DEFAULT" | "PRIME_CIRCUIT" | "PRIME_ARCANE";
-type Profile = { email: string; minecraftNick: string; skinUrl?: string | null; skinModel: SkinModel; activeNameColor: string; nameStyleMode: NameStyleMode; nameStyleSecondary: string; nameGlyph: NameGlyph; isAdmin?: boolean };
-type Activity = { kind: string; detail: string; source: string; createdAt: number };
-type Donation = { title: string; amountMinor: number; currency: string; status: string; createdAt: number };
-type Tag={id:string;display_text:string;prefix:string;suffix:string;color:string};
-type Cosmetics={entitlements:{nameStyles:{color:boolean;gradient:boolean;rainbow:boolean};glyph:boolean;tags:Tag[]};current:{mode:NameStyleMode;color:string;gradient:{stops:{color:string;position:number}[];smooth:boolean;direction:string}|null;rainbow:{speed:number;saturation:number;brightness:number;direction:string}|null;activeTag:string|null}};
-const dateTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
+type Profile = {
+  email: string;
+  minecraftNick: string;
+  skinUrl?: string | null;
+  skinModel: SkinModel;
+  activeNameColor: string;
+  nameStyleMode: NameStyleMode;
+  nameStyleSecondary: string;
+  nameGlyph: NameGlyph;
+  canChangeNickname?: boolean;
+};
+type Activity = {
+  kind: string;
+  detail: string;
+  source: string;
+  createdAt: number;
+};
+type Donation = {
+  title: string;
+  amountMinor: number;
+  currency: string;
+  status: string;
+  createdAt: number;
+};
+type Tag = {
+  id: string;
+  display_text: string;
+  prefix: string;
+  suffix: string;
+  color: string;
+};
+type Cosmetics = {
+  entitlements: {
+    nameStyles: { color: boolean; gradient: boolean; rainbow: boolean };
+    glyph: boolean;
+    tags: Tag[];
+  };
+  current: {
+    mode: NameStyleMode;
+    color: string;
+    gradient: {
+      stops: { color: string; position: number }[];
+      smooth: boolean;
+      direction: string;
+    } | null;
+    rainbow: {
+      speed: number;
+      saturation: number;
+      brightness: number;
+      direction: string;
+    } | null;
+    activeTag: string | null;
+  };
+};
+
+
+const initialStops: GradientStopValue[] = [
+  { color: "#FFD17A", enabled: true },
+  { color: "#F27A3D", enabled: false },
+  { color: "#E8321C", enabled: true },
+  { color: "#8B5CF6", enabled: false },
+  { color: "#20D6FF", enabled: false },
+];
+const NEXUS_SERVERS = [
+  {
+    id: "main",
+    name: "GearMorph",
+    platform: "NeoForge 1.21.1",
+    state: "АКТИВЕН",
+  },
+  {
+    id: "building",
+    name: "Archvale",
+    platform: "Fabric 1.21.1",
+    state: "ГОТОВИТСЯ",
+  },
+  {
+    id: "pinewood",
+    name: "Pinewood",
+    platform: "Vanilla+ 1.21.11",
+    state: "ГОТОВИТСЯ",
+  },
+  { id: "elderfall", name: "Elderfall", platform: "RPG", state: "ЗАКРЫТ" },
+];
+
+function textStyle(
+  mode: NameStyleMode,
+  color: string,
+  gradient: string,
+): CSSProperties | undefined {
+  if (mode === "COLOR") return { color };
+  if (mode === "GRADIENT") return { backgroundImage: gradient };
+  return undefined;
+}
+
+function glyphNick(glyph: NameGlyph, nick: string) {
+  if (glyph === "PRIME_CIRCUIT") return `◇ ${nick} ◇`;
+  if (glyph === "PRIME_ARCANE") return `✦ ${nick} ✦`;
+  return nick;
+}
 
 export default function ProfilePage() {
+ const {locale,t} = useI18n();
+ const dateTime = new Intl.DateTimeFormat(locale,{dateStyle:"medium",timeStyle:"short"});
+
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [cosmetics, setCosmetics] = useState<Cosmetics | null>(null);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [donations, setDonations] = useState<Donation[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [nameColor, setNameColor] = useState("#FFFFFF");
-  const [nameColorSecondary, setNameColorSecondary] = useState("#7C3CFF");
   const [nameStyleMode, setNameStyleMode] = useState<NameStyleMode>("NONE");
   const [nameGlyph, setNameGlyph] = useState<NameGlyph>("DEFAULT");
-  const [cosmetics,setCosmetics]=useState<Cosmetics|null>(null);
-  const [gradientStops,setGradientStops]=useState([{color:"#FFD17A",enabled:true},{color:"#F27A3D",enabled:false},{color:"#E8321C",enabled:true},{color:"#8B5CF6",enabled:false},{color:"#20D6FF",enabled:false}]);
-  const [smooth,setSmooth]=useState(true);const [direction,setDirection]=useState<"LEFT_TO_RIGHT"|"RIGHT_TO_LEFT">("LEFT_TO_RIGHT");
-  const [rainbow,setRainbow]=useState({speed:1,saturation:.78,brightness:1,direction:"LEFT_TO_RIGHT"});
-  const [nicknameDraft,setNicknameDraft]=useState("");
+  const [gradientStops, setGradientStops] = useState(initialStops);
+  const [direction, setDirection] =
+    useState<GradientDirection>("LEFT_TO_RIGHT");
+  const [rainbow, setRainbow] = useState({
+    speed: 1,
+    saturation: 0.78,
+    brightness: 1,
+    direction: "LEFT_TO_RIGHT",
+  });
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [customTagDraft, setCustomTagDraft] = useState<TagStyle | null>(null);
+  const [nicknameDraft, setNicknameDraft] = useState("");
+  const [savedSignature, setSavedSignature] = useState("");
 
-  async function refreshOverview() {
-    const response = await fetch("/api/profile/overview", { cache: "no-store" });
+  const appearanceSignature = useMemo(
+    () =>
+      JSON.stringify({
+        nameColor,
+        nameStyleMode,
+        nameGlyph,
+        gradientStops,
+        direction,
+        rainbow,
+        selectedTag,
+      }),
+    [
+      nameColor,
+      nameStyleMode,
+      nameGlyph,
+      gradientStops,
+      direction,
+      rainbow,
+      selectedTag,
+    ],
+  );
+  const dirty = Boolean(
+    savedSignature && appearanceSignature !== savedSignature,
+  );
+  const activeStops = gradientStops.filter((stop) => stop.enabled);
+  const gradientCss = `linear-gradient(${direction === "RIGHT_TO_LEFT" ? "270deg" : "90deg"},${activeStops.map((stop) => stop.color).join(",")})`;
+
+  const refreshOverview = useCallback(async () => {
+    const response = await fetch("/api/profile/overview", {
+      cache: "no-store",
+    });
     if (!response.ok) return;
-    const result = await response.json() as { activity: Activity[]; donations: Donation[] };
-    setActivity(result.activity); setDonations(result.donations);
-  }
+    const result = (await response.json()) as {
+      activity: Activity[];
+      donations: Donation[];
+    };
+    setActivity(result.activity);
+    setDonations(result.donations);
+  }, []);
+
+  const refreshCosmetics = useCallback(
+    async (glyphOverride: NameGlyph = "DEFAULT") => {
+      const response = await fetch("/api/profile/cosmetics", {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as Cosmetics;
+      let loadedStops = initialStops;
+      let loadedDirection: GradientDirection = "LEFT_TO_RIGHT";
+      const loadedRainbow = data.current.rainbow ?? {
+        speed: 1,
+        saturation: 0.78,
+        brightness: 1,
+        direction: "LEFT_TO_RIGHT",
+      };
+      setCosmetics(data);
+      setNameStyleMode(data.current.mode);
+      setNameColor(data.current.color);
+      setSelectedTag(data.current.activeTag);
+      if (data.current.gradient) {
+        loadedDirection = data.current.gradient.direction as GradientDirection;
+        loadedStops = initialStops.map((stop, index) =>
+          data.current.gradient?.stops[index]
+            ? { color: data.current.gradient.stops[index].color, enabled: true }
+            : { ...stop, enabled: false },
+        );
+      }
+      setDirection(loadedDirection);
+      setGradientStops(loadedStops);
+      setRainbow(loadedRainbow);
+      setSavedSignature(
+        JSON.stringify({
+          nameColor: data.current.color,
+          nameStyleMode: data.current.mode,
+          nameGlyph: glyphOverride,
+          gradientStops: loadedStops,
+          direction: loadedDirection,
+          rainbow: loadedRainbow,
+          selectedTag: data.current.activeTag,
+        }),
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
-    fetch("/api/auth/session", { cache: "no-store" }).then(async response => {
-      if (!response.ok) { window.location.href = "/login"; return null; }
-      return response.json() as Promise<{ authenticated: boolean; user: Profile }>;
-    }).then(result => {
-      if (result?.authenticated) {
-        setProfile({ ...result.user, skinModel: result.user.skinModel ?? "default", activeNameColor: result.user.activeNameColor ?? "#FFFFFF", nameStyleMode: result.user.nameStyleMode ?? "NONE", nameStyleSecondary: result.user.nameStyleSecondary ?? "#7C3CFF", nameGlyph: result.user.nameGlyph ?? "DEFAULT" });
-        setNameColor(result.user.activeNameColor ?? "#FFFFFF");
-        setNameColorSecondary(result.user.nameStyleSecondary ?? "#7C3CFF");
-        setNameStyleMode(result.user.nameStyleMode ?? "NONE");
-        setNameGlyph(result.user.nameGlyph ?? "DEFAULT");
-        setNicknameDraft(result.user.minecraftNick);
-        fetch("/api/profile/cosmetics",{cache:"no-store"}).then(r=>r.json() as Promise<Cosmetics>).then(data=>{setCosmetics(data);setNameStyleMode(data.current.mode);setNameColor(data.current.color);if(data.current.gradient){setSmooth(data.current.gradient.smooth);setDirection(data.current.gradient.direction as "LEFT_TO_RIGHT"|"RIGHT_TO_LEFT");setGradientStops(old=>old.map((stop,index)=>data.current.gradient!.stops[index]?{color:data.current.gradient!.stops[index].color,enabled:true}:{...stop,enabled:false}))}if(data.current.rainbow)setRainbow(data.current.rainbow as typeof rainbow)});
-        void refreshOverview();
-      }
-    }).finally(() => setLoading(false));
-  }, []);
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          window.location.href = "/login";
+          return null;
+        }
+        return response.json() as Promise<{
+          authenticated: boolean;
+          user: Profile;
+        }>;
+      })
+      .then(async (result) => {
+        if (!result?.authenticated) return;
+        if(!result.user.minecraftNick){window.location.href="/profile/setup";return;}
+        const user = {
+          ...result.user,
+          skinModel: result.user.skinModel ?? "default",
+          activeNameColor: result.user.activeNameColor ?? "#FFFFFF",
+          nameStyleMode: result.user.nameStyleMode ?? "NONE",
+          nameStyleSecondary: result.user.nameStyleSecondary ?? "#7C3CFF",
+          nameGlyph: result.user.nameGlyph ?? "DEFAULT",
+        };
+        setProfile(user);
+        setNicknameDraft(user.minecraftNick);
+        setNameGlyph(user.nameGlyph);
+        await Promise.all([
+          refreshCosmetics(user.nameGlyph),
+          refreshOverview(),
+        ]);
+      })
+      .finally(() => setLoading(false));
+  }, [refreshCosmetics, refreshOverview]);
 
   async function uploadSkin(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    setMessage("ЗАГРУЖАЕМ СКИН…");
-    const data = new FormData(); data.set("skin", file);
-    const response = await fetch("/api/profile/skin", { method: "PUT", body: data });
-    const result = await response.json() as { error?: string; skinUrl?: string };
-    if (!response.ok) return setMessage(result.error ?? "Не удалось загрузить скин.");
-    setProfile(current => current ? { ...current, skinUrl: result.skinUrl } : current);
-    setMessage("СКИН ОБНОВЛЁН");
-    await refreshOverview();
+    setNotice("Загружаем скин…");
+    const data = new FormData();
+    data.set("skin", file);
+    const response = await fetch("/api/profile/skin", {
+      method: "PUT",
+      body: data,
+    });
+    const result = (await response.json()) as {
+      error?: string;
+      skinUrl?: string;
+    };
+    if (!response.ok)
+      return setNotice(result.error ?? "Не удалось загрузить скин.");
+    setProfile((current) =>
+      current ? { ...current, skinUrl: result.skinUrl } : current,
+    );
+    setNotice("Скин обновлён.");
+    void refreshOverview();
   }
 
   async function setSkinModel(model: SkinModel) {
     if (!profile || model === profile.skinModel) return;
-    setMessage("СОХРАНЯЕМ МОДЕЛЬ…");
-    const response = await fetch("/api/profile/skin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }) });
-    const result = await response.json() as { error?: string };
-    if (!response.ok) return setMessage(result.error ?? "Не удалось сохранить модель.");
+    const response = await fetch("/api/profile/skin", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model }),
+    });
+    const result = (await response.json()) as { error?: string };
+    if (!response.ok)
+      return setNotice(result.error ?? "Не удалось сохранить модель.");
     setProfile({ ...profile, skinModel: model });
-    setMessage(model === "slim" ? "ТОНКИЕ РУКИ ВКЛЮЧЕНЫ" : "ОБЫЧНЫЕ РУКИ ВКЛЮЧЕНЫ");
-    await refreshOverview();
+    setNotice("Модель скина сохранена.");
   }
-
-  async function logout() { await fetch("/api/auth/logout", { method: "POST" }); window.location.href = "/"; }
 
   async function saveNickname() {
-    if (!profile?.isAdmin) return;
-    setMessage("ПРОВЕРЯЕМ И СОХРАНЯЕМ НИК…");
-    const response = await fetch("/api/profile/nickname", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ minecraftNick: nicknameDraft }) });
-    const result = await response.json() as { error?: string; minecraftNick?: string };
-    if (!response.ok) return setMessage(result.error ?? "Не удалось изменить ник.");
+    if (
+      !profile?.canChangeNickname ||
+      !window.confirm(
+        t("Смена ника изменяет UUID. Инвентарь и прогресс автоматически НЕ переносятся. Вы вышли из игры и хотите продолжить?"),
+      )
+    )
+      return;
+    const response = await fetch("/api/profile/nickname", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minecraftNick: nicknameDraft }),
+    });
+    const result = (await response.json()) as {
+      error?: string;
+      minecraftNick?: string;
+    };
+    if (!response.ok)
+      return setNotice(result.error ?? "Не удалось изменить ник.");
     const minecraftNick = result.minecraftNick ?? nicknameDraft;
-    setProfile(current => current ? { ...current, minecraftNick } : current);
+    setProfile({ ...profile, minecraftNick });
     setNicknameDraft(minecraftNick);
-    setMessage("НИК СОХРАНЁН · ПЕРЕЗАЙДИТЕ В ЛАУНЧЕР И НА СЕРВЕР");
-    await refreshOverview();
+    setNotice("Ник сохранён. Перезайдите в лаунчер и игру.");
   }
 
-  async function saveNameStyle() {
-    setMessage("СОХРАНЯЕМ ОФОРМЛЕНИЕ НИКА…");
-    const activeStops=gradientStops.filter(s=>s.enabled);const response = await fetch("/api/profile/name-style", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: nameStyleMode, primary: nameColor, secondary: nameColorSecondary, glyph: nameGlyph,gradient:{stops:activeStops.map((s,i)=>({color:s.color,position:i/(activeStops.length-1)})),smooth,direction},rainbow }) });
-    const result = await response.json() as { error?: string; activeNameColor?: string; nameStyleMode?: NameStyleMode; nameStyleSecondary?: string; nameGlyph?: NameGlyph };
-    if (!response.ok) return setMessage(result.error ?? "Не удалось сохранить оформление. Проверьте подписку или покупку.");
-    setProfile(current => current ? { ...current, activeNameColor: result.activeNameColor ?? nameColor, nameStyleMode: result.nameStyleMode ?? nameStyleMode, nameStyleSecondary: result.nameStyleSecondary ?? nameColorSecondary, nameGlyph: result.nameGlyph ?? nameGlyph } : current);
-    setMessage("ОФОРМЛЕНИЕ СОХРАНЕНО · В MINECRAFT ПОСЛЕ ПЕРЕЗАХОДА");
-    await refreshOverview();
+  const cosmeticSave=useCosmeticOperations();
+
+  async function saveAppearance() {
+    setSaving(true);
+    setNotice("");
+    try {
+      await cosmeticSave('name-style',{
+        mode:nameStyleMode,primary:nameColor,secondary:activeStops[1]?.color??nameColor,glyph:nameGlyph,
+        gradient:{stops:activeStops.map((stop,index)=>({color:stop.color,position:index/Math.max(1,activeStops.length-1)})),smooth:true,direction},rainbow,
+      });
+      await cosmeticSave('active-tag',{activeTag:selectedTag});
+      setSavedSignature(appearanceSignature);
+      setNotice("Оформление профиля сохранено.");
+      await refreshCosmetics(nameGlyph);
+    } catch (error) {
+      setNotice(cosmeticOperationMessage(error,locale==='en'));
+    } finally {
+      setSaving(false);
+    }
   }
-  async function saveTag(activeTag:string|null){const response=await fetch("/api/profile/cosmetics",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({activeTag})});const result=await response.json() as {error?:string};if(!response.ok)return setMessage(result.error??"Не удалось выбрать тег");setCosmetics(current=>current?{...current,current:{...current.current,activeTag}}:current);setMessage("ТЕГ СОХРАНЁН · ОБНОВИТЕ КОСМЕТИКУ В ИГРЕ")}
 
-  const activeStops=gradientStops.filter(s=>s.enabled);const gradientCss=`linear-gradient(${direction==="RIGHT_TO_LEFT"?"270deg":"90deg"},${activeStops.map(s=>s.color).join(",")})`;const previewStyle = nameStyleMode === "COLOR" ? { color: nameColor } : nameStyleMode === "GRADIENT" ? { backgroundImage: gradientCss } : undefined;
-  const decoratedNick = nameGlyph === "PRIME_CIRCUIT" ? `◇ ${profile?.minecraftNick ?? ""} ◇` : nameGlyph === "PRIME_ARCANE" ? `✦ ${profile?.minecraftNick ?? ""} ✦` : profile?.minecraftNick ?? "";
+  function resetAppearance() {
+    if (!profile) return;
+    setNameGlyph(profile.nameGlyph);
+    void refreshCosmetics(profile.nameGlyph);
+  }
 
-  return <main className="profile-page reform-profile"><SiteHeader /><section className="profile-reform-shell">
-    <div className="profile-heading"><p>PLAYER IDENTITY / NEXUS NETWORK</p><h1>ЛИЧНОЕ<br />ДЕЛО</h1></div>
-    {loading && <div className="profile-loading">ЗАГРУЗКА…</div>}
-    {profile && <>
-      <div className="profile-reform-card">
-        <div className="skin-stage">
-          {profile.skinUrl ? <SkinViewer3D skinUrl={profile.skinUrl} model={profile.skinModel} nick={profile.minecraftNick} /> : <div className="skin-placeholder">{profile.minecraftNick.slice(0, 1).toUpperCase()}</div>}
-          <div className="skin-model-control" aria-label="Тип модели скина"><span>ПРОПОРЦИИ РУК</span>
-            <button className={profile.skinModel === "default" ? "active" : ""} onClick={() => setSkinModel("default")}>ОБЫЧНЫЕ · 4 PX</button>
-            <button className={profile.skinModel === "slim" ? "active" : ""} onClick={() => setSkinModel("slim")}>ТОНКИЕ · 3 PX</button>
+  const selectedTagData = cosmetics?.entitlements.tags.find(
+    (tag) => tag.id === selectedTag,
+  );
+  const customActive = Boolean(selectedTag?.startsWith("custom:"));
+  const tagText =
+    customActive && customTagDraft
+      ? customTagDraft.text
+      : selectedTagData?.display_text;
+  const tagStyle: CSSProperties | undefined =
+    customActive && customTagDraft
+      ? customTagDraft.mode === "GRADIENT"
+        ? {
+            backgroundImage: `linear-gradient(${customTagDraft.direction === "RIGHT_TO_LEFT" ? "270deg" : "90deg"},${customTagDraft.colors.join(",")})`,
+          }
+        : { color: customTagDraft.color }
+      : selectedTagData
+        ? { color: selectedTagData.color }
+        : undefined;
+  const nick = glyphNick(nameGlyph, profile?.minecraftNick ?? "");
+  const nameClass = `studio-gradient-text ${nameStyleMode.toLowerCase()} ${nameStyleMode === "RAINBOW" ? "is-rainbow" : ""}`;
+  const tagClass = `studio-gradient-text ${customActive && customTagDraft?.mode === "GRADIENT" ? "gradient" : ""}`;
+
+  return (
+    <main className="profile-page profile-studio-page" id="nx-content">
+
+      <section className="profile-studio-shell">
+        <header className="studio-page-heading">
+          <div>
+            <span>{t("Профиль игрока")}</span>
+            <h1>{t("Студия оформления")}</h1>
+            <p>
+               {t("Настройте внешний вид своего профиля и сразу оцените результат.")} </p>
           </div>
-          <label htmlFor="profileSkin">ЗАМЕНИТЬ СКИН</label><input id="profileSkin" type="file" accept="image/png" onChange={uploadSkin} />{message && <small>{message}</small>}
-        </div>
-        <div className="profile-data"><span>АКТИВНЫЙ ИГРОК</span><h2 className={`name-style-preview ${profile.nameStyleMode.toLowerCase()}`} style={profile.nameStyleMode === "COLOR" ? { color: profile.activeNameColor } : undefined}>{profile.minecraftNick}</h2><dl>
-          {profile.isAdmin && <div className="nickname-owner-editor"><dt>НИК MINECRAFT · ВЛАДЕЛЕЦ</dt><dd><input value={nicknameDraft} maxLength={16} pattern="[A-Za-z0-9_]{3,16}" onChange={event => setNicknameDraft(event.target.value)} /><button disabled={!/^[A-Za-z0-9_]{3,16}$/.test(nicknameDraft) || nicknameDraft === profile.minecraftNick} onClick={saveNickname}>СОХРАНИТЬ НИК</button><small>Изменятся профиль, лаунчер, UUID и whitelist. Новый ник появится после повторного входа.</small></dd></div>}
-          <div><dt>ПОДТВЕРЖДЁННАЯ ПОЧТА</dt><dd>{profile.email}</dd></div><div><dt>ДОСТУПНЫЕ МИРЫ</dt><dd>GEARMORPH · AURION</dd></div>
-          <div><dt>СКИН</dt><dd>{profile.skinUrl ? `УСТАНОВЛЕН · ${profile.skinModel === "slim" ? "ТОНКИЕ РУКИ" : "ОБЫЧНЫЕ РУКИ"}` : "НЕ УСТАНОВЛЕН"}</dd></div>
-          {cosmetics&&(cosmetics.entitlements.nameStyles.color||cosmetics.entitlements.nameStyles.gradient||cosmetics.entitlements.nameStyles.rainbow)?<div className="name-color-editor"><dt>ОФОРМЛЕНИЕ НИКА · КОСМЕТИКА</dt><dd>
-            <div className={`name-color-preview name-style-preview ${nameStyleMode.toLowerCase()}`} style={previewStyle}>{decoratedNick}</div>
-            <div className="name-style-modes">{([cosmetics.entitlements.nameStyles.color&&"COLOR",cosmetics.entitlements.nameStyles.gradient&&"GRADIENT",cosmetics.entitlements.nameStyles.rainbow&&"RAINBOW"].filter(Boolean) as NameStyleMode[]).map(mode => <button key={mode} className={nameStyleMode === mode ? "active" : ""} onClick={() => setNameStyleMode(mode)}>{mode === "COLOR" ? "ЦВЕТ" : mode === "GRADIENT" ? "ГРАДИЕНТ" : "РАДУГА"}</button>)}</div>
-            {nameStyleMode==="COLOR"&&<label>HEX<input type="text" value={nameColor} maxLength={7} pattern="#?[0-9A-Fa-f]{6}" onChange={event => setNameColor((event.target.value.startsWith("#")?event.target.value:`#${event.target.value}`).toUpperCase())} /><input type="color" value={/^#[0-9A-F]{6}$/.test(nameColor) ? nameColor : "#FFFFFF"} onChange={event => setNameColor(event.target.value.toUpperCase())} /></label>}
-            {nameStyleMode==="GRADIENT"&&<div className="gradient-editor"><div className="gradient-strip" style={{background:gradientCss}} />{gradientStops.map((stop,index)=><div className="gradient-stop" key={index}><input type="checkbox" checked={stop.enabled} disabled={stop.enabled&&activeStops.length<=2} onChange={event=>setGradientStops(items=>items.map((item,i)=>i===index?{...item,enabled:event.target.checked}:item))}/><span>ЦВЕТ {index+1}</span><input type="text" value={stop.color} disabled={!stop.enabled} onChange={event=>setGradientStops(items=>items.map((item,i)=>i===index?{...item,color:event.target.value.toUpperCase()}:item))}/><input type="color" value={stop.color} disabled={!stop.enabled} onChange={event=>setGradientStops(items=>items.map((item,i)=>i===index?{...item,color:event.target.value.toUpperCase()}:item))}/></div>)}<label><input type="checkbox" checked={smooth} onChange={event=>setSmooth(event.target.checked)}/> ПЛАВНЫЙ ГРАДИЕНТ</label><button onClick={()=>setDirection(direction==="LEFT_TO_RIGHT"?"RIGHT_TO_LEFT":"LEFT_TO_RIGHT")}>{direction==="LEFT_TO_RIGHT"?"СЛЕВА НАПРАВО":"СПРАВА НАЛЕВО"}</button></div>}
-            {nameStyleMode==="RAINBOW"&&<div className="rainbow-editor"><label>СКОРОСТЬ<input type="range" min="0.1" max="5" step="0.1" value={rainbow.speed} onChange={e=>setRainbow({...rainbow,speed:Number(e.target.value)})}/></label><label>НАСЫЩЕННОСТЬ<input type="range" min="0.2" max="1" step="0.05" value={rainbow.saturation} onChange={e=>setRainbow({...rainbow,saturation:Number(e.target.value)})}/></label><label>ЯРКОСТЬ<input type="range" min="0.2" max="1" step="0.05" value={rainbow.brightness} onChange={e=>setRainbow({...rainbow,brightness:Number(e.target.value)})}/></label></div>}
-            {cosmetics.entitlements.glyph&&<div className="name-glyphs"><span>PRIME GLYPH STUDIO</span>{(["DEFAULT","PRIME_CIRCUIT","PRIME_ARCANE"] as NameGlyph[]).map(glyph => <button key={glyph} className={nameGlyph === glyph ? "active" : ""} onClick={() => setNameGlyph(glyph)}>{glyph === "DEFAULT" ? "БЕЗ ЗНАКА" : glyph === "PRIME_CIRCUIT" ? "◇ CIRCUIT" : "✦ ARCANE"}</button>)}</div>}
-            <button className="save-name-style" disabled={!/^#[0-9A-F]{6}$/.test(nameColor)||activeStops.length<2} onClick={saveNameStyle}>СОХРАНИТЬ ОФОРМЛЕНИЕ</button>
-          </dd></div>:<div className="no-name-cosmetics"><p>У вас пока нет косметики для ника.</p><Link href="/donate">ПЕРЕЙТИ В МАГАЗИН →</Link></div>}
-          {cosmetics&&cosmetics.entitlements.tags.length>0&&<div className="tag-editor"><dt>ТЕГ</dt><dd><button className={!cosmetics.current.activeTag?"active":""} onClick={()=>saveTag(null)}>БЕЗ ТЕГА</button>{cosmetics.entitlements.tags.map(tag=><button key={tag.id} className={cosmetics.current.activeTag===tag.id?"active":""} style={{color:tag.color}} onClick={()=>saveTag(tag.id)}>{tag.prefix}{tag.display_text}{tag.suffix}</button>)}</dd></div>}
-        </dl><div className="profile-actions"><Link href="/#worlds">ВЫБРАТЬ МИР →</Link><button onClick={logout}>ВЫЙТИ</button></div></div>
-      </div>
-      <section className="profile-ledger"><header><p>ACCOUNT SUPPORT</p><h2>ДОНАТ</h2></header><SubscriptionCards compact /><CosmeticCards /><div className="ledger-single">
-        <article><div className="ledger-title"><span>01</span><h3>ДОНАТ</h3></div>{donations.length ? <ul>{donations.map((item, index) => <li key={`${item.createdAt}-${index}`}><div><b>{item.title}</b><small>{dateTime.format(item.createdAt)}</small></div><strong>{new Intl.NumberFormat("ru-RU", { style: "currency", currency: item.currency }).format(item.amountMinor / 100)}</strong></li>)}</ul> : <div className="ledger-empty"><b>ПОКА ПУСТО</b><p>Покупки и поддержка проекта появятся здесь.</p></div>}</article>
-      </div></section><section className="profile-ledger profile-activity"><header><p>ACCOUNT LIVE HISTORY</p><h2>ДЕЙСТВИЯ</h2></header><div className="ledger-single">
-        <article><div className="ledger-title"><span>02</span><h3>ВХОДЫ И ДЕЙСТВИЯ</h3></div>{activity.length ? <ul>{activity.map((item, index) => <li key={`${item.createdAt}-${index}`}><div><b>{item.detail}</b><small>{item.source.toUpperCase()} · {dateTime.format(item.createdAt)}</small></div><i>{item.kind === "login" ? "ВХОД" : "ИЗМЕНЕНИЕ"}</i></li>)}</ul> : <div className="ledger-empty"><b>ИСТОРИЯ НАЧИНАЕТСЯ СЕЙЧАС</b><p>Здесь будут входы через сайт и лаунчер, а также изменения скина.</p></div>}</article>
-      </div></section>
-    </>}
-  </section></main>;
+          <Link href="/profile/customize">{t("Фоны и рамки →")}</Link>
+        </header>
+        {loading && <div className="profile-loading">{t("Загрузка профиля…")}</div>}
+        {profile && (
+          <>
+            <section className="nx-profile-identity" aria-label={t("Профиль NEXUS")}>
+              <div><span className="nx-profile-monogram" aria-hidden="true">{profile.minecraftNick.slice(0,1).toUpperCase()}</span><div><span className="nx-eyebrow">{t("NEXUS IDENTITY")}</span><h2>{profile.minecraftNick}</h2><p>{t("Игровой облик, миры и история аккаунта.")}</p></div></div>
+              <nav aria-label={t("Разделы профиля")}><a href="#profile-games">{t("Миры")}</a><Link href="/projects">{t("Проекты ↗")}</Link><a href="#profile-activity">{t("Активность")}</a><Link href="/profile/customize">{t("Оформление")}</Link><span title={t("Социальные функции пока не подключены")}>{t("Друзья · скоро")}</span><span title={t("Достижения пока не подключены")}>{t("Достижения · скоро")}</span></nav>
+            </section>
+            <div className="profile-studio-layout">
+              <aside className="studio-preview-column">
+                <section className="studio-preview-card">
+                  <header>
+                    <span>{t("Live preview")}</span>
+                    <i>{t("● В реальном времени")}</i>
+                  </header>
+                  <div className="studio-skin-stage">
+                    {profile.skinUrl ? (
+                      <SkinViewer3D
+                        skinUrl={profile.skinUrl}
+                        model={profile.skinModel}
+                        nick={profile.minecraftNick}
+                      />
+                    ) : (
+                      <div className="skin-placeholder">
+                        {profile.minecraftNick[0]}
+                      </div>
+                    )}
+                  </div>
+                  <div className="studio-identity-preview">
+                    {tagText && (
+                      <span className={tagClass} style={tagStyle}>
+                        [{tagText}]
+                      </span>
+                    )}{" "}
+                    <strong
+                      className={nameClass}
+                      style={textStyle(nameStyleMode, nameColor, gradientCss)}
+                    >
+                      {nick}
+                    </strong>
+                    <small>{t("Игрок NEXUS")}</small>
+                  </div>
+                  <p className="studio-model-hint">
+                     {t("Перетаскивайте модель для вращения · колёсико меняет масштаб")} </p>
+                  <SegmentedControl
+                    label={t("Модель рук")}
+                    value={profile.skinModel}
+                    options={[
+                      { value: "default", label: "Classic · 4 px" },
+                      { value: "slim", label: "Slim · 3 px" },
+                    ]}
+                    onChange={setSkinModel}
+                  />
+                  <label
+                    className="studio-button studio-button-secondary"
+                    htmlFor="profileSkin"
+                  >
+                     {t("Сменить скин")} </label>
+                  <input
+                    className="studio-file-input"
+                    id="profileSkin"
+                    type="file"
+                    accept="image/png"
+                    onChange={uploadSkin}
+                  />
+                </section>
+              </aside>
+              <div className="studio-editor-column">
+                {profile.canChangeNickname && (
+                  <section className="studio-card studio-nickname-change">
+                    <header>
+                      <div>
+                        <h2>{t("Игровой ник")}</h2>
+                        <p>
+                           {t("Смена ника изменяет UUID. Инвентарь и прогресс автоматически НЕ переносятся.")} </p>
+                      </div>
+                    </header>
+                    <div>
+                      <label className="studio-field">
+                        <span>{t("Ник Minecraft")}</span>
+                        <input
+                          value={nicknameDraft}
+                          maxLength={16}
+                          onChange={(event) =>
+                            setNicknameDraft(event.target.value)
+                          }
+                        />
+                      </label>
+                      <button
+                        className="studio-button studio-button-secondary"
+                        disabled={
+                          !/^[A-Za-z0-9_]{3,16}$/.test(nicknameDraft) ||
+                          nicknameDraft === profile.minecraftNick
+                        }
+                        onClick={saveNickname}
+                      >
+                         {t("Изменить ник")} </button>
+                    </div>
+                  </section>
+                )}
+                {cosmetics && (
+                  <section className="studio-card">
+                    <header>
+                      <div>
+                        <h2>{t("Оформление ника")}</h2>
+                        <p>{t("Настройте цвет и стиль игрового имени.")}</p>
+                      </div>
+                    </header>
+                    <div
+                      className={`studio-name-preview ${nameClass}`}
+                      style={textStyle(nameStyleMode, nameColor, gradientCss)}
+                    >
+                      {nick}
+                    </div>
+                    <div className="studio-subsection">
+                      <span>{t("Режим цвета")}</span>
+                      <SegmentedControl
+                        label={t("Режим цвета ника")}
+                        value={nameStyleMode}
+                        options={
+                          [
+                            cosmetics.entitlements.nameStyles.color && {
+                              value: "COLOR" as const,
+                              label: t("Один цвет"),
+                            },
+                            cosmetics.entitlements.nameStyles.gradient && {
+                              value: "GRADIENT" as const,
+                              label: t("Градиент"),
+                            },
+                            cosmetics.entitlements.nameStyles.rainbow && {
+                              value: "RAINBOW" as const,
+                              label: "Rainbow",
+                            },
+                          ].filter(Boolean) as {
+                            value: NameStyleMode;
+                            label: string;
+                          }[]
+                        }
+                        onChange={setNameStyleMode}
+                      />
+                    </div>
+                    {nameStyleMode === "COLOR" && (
+                      <ColorField
+                        label={t("Цвет ника")}
+                        value={nameColor}
+                        onChange={setNameColor}
+                      />
+                    )}
+                    {nameStyleMode === "GRADIENT" && (
+                      <GradientEditor
+                        stops={gradientStops}
+                        direction={direction}
+                        onStopsChange={setGradientStops}
+                        onDirectionChange={setDirection}
+                      />
+                    )}
+                    {nameStyleMode === "RAINBOW" && (
+                      <div className="studio-rainbow-controls">
+                        <label>
+                          <span>{t("Скорость")}</span>
+                          <input
+                            type="range"
+                            min="0.1"
+                            max="5"
+                            step="0.1"
+                            value={rainbow.speed}
+                            onChange={(event) =>
+                              setRainbow({
+                                ...rainbow,
+                                speed: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          <span>{t("Насыщенность")}</span>
+                          <input
+                            type="range"
+                            min="0.2"
+                            max="1"
+                            step="0.05"
+                            value={rainbow.saturation}
+                            onChange={(event) =>
+                              setRainbow({
+                                ...rainbow,
+                                saturation: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          <span>{t("Яркость")}</span>
+                          <input
+                            type="range"
+                            min="0.2"
+                            max="1"
+                            step="0.05"
+                            value={rainbow.brightness}
+                            onChange={(event) =>
+                              setRainbow({
+                                ...rainbow,
+                                brightness: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {cosmetics.entitlements.glyph && (
+                      <div className="studio-subsection">
+                        <span>{t("Glyph")}</span>
+                        <div className="studio-glyph-grid">
+                          {(
+                            [
+                              "DEFAULT",
+                              "PRIME_CIRCUIT",
+                              "PRIME_ARCANE",
+                            ] as NameGlyph[]
+                          ).map((glyph) => (
+                            <button
+                              type="button"
+                              key={glyph}
+                              className={nameGlyph === glyph ? "is-active" : ""}
+                              aria-pressed={nameGlyph === glyph}
+                              onClick={() => setNameGlyph(glyph)}
+                            >
+                              <b>
+                                {glyph === "DEFAULT"
+                                  ? "Aa"
+                                  : glyph === "PRIME_CIRCUIT"
+                                    ? "◇ Aa ◇"
+                                    : "✦ Aa ✦"}
+                              </b>
+                              <span>
+                                {glyph === "DEFAULT"
+                                  ? t("Без знака")
+                                  : glyph === "PRIME_CIRCUIT"
+                                    ? "Circuit"
+                                    : "Arcane"}
+                              </span>
+                              {nameGlyph === glyph && <i>✓</i>}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
+                {cosmetics && (
+                  <section className="studio-card">
+                    <header>
+                      <div>
+                        <h2>{t("Тег профиля")}</h2>
+                        <p>{t("Тег отображается перед игровым именем.")}</p>
+                      </div>
+                      {tagText && (
+                        <span className="studio-active-tag">
+                           {t("Активен: [")}{tagText}]
+                        </span>
+                      )}
+                    </header>
+                    <div className="studio-tag-grid">
+                      <button
+                        type="button"
+                        className={!selectedTag ? "is-active" : ""}
+                        onClick={() => setSelectedTag(null)}
+                      >
+                        <b>{t("Без тега")}</b>
+                        {!selectedTag && <i>✓</i>}
+                      </button>
+                      {cosmetics.entitlements.tags.map((tag) => (
+                        <button
+                          type="button"
+                          key={tag.id}
+                          className={selectedTag === tag.id ? "is-active" : ""}
+                          style={{ "--tag-color": tag.color } as CSSProperties}
+                          onClick={() => setSelectedTag(tag.id)}
+                        >
+                          <b>
+                            {tag.prefix}
+                            {tag.display_text}
+                            {tag.suffix}
+                          </b>
+                          {selectedTag === tag.id && <i>✓</i>}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+                <TagEditor
+                  nickname={profile.minecraftNick}
+                  onDraftChange={setCustomTagDraft}
+                  onSaved={() => void refreshCosmetics(nameGlyph)}
+                />
+                <div className="studio-save-bar">
+                  <div>
+                    <i className={dirty ? "is-dirty" : ""} />
+                    {notice ||
+                      (dirty
+                        ? t("Есть несохранённые изменения")
+                        : t("Все изменения сохранены"))}
+                  </div>
+                  <button
+                    className="studio-button studio-button-ghost"
+                    disabled={!dirty || saving}
+                    onClick={resetAppearance}
+                  >
+                     {t("Сбросить")} </button>
+                  <button
+                    className="studio-button studio-button-primary"
+                    disabled={
+                      !dirty ||
+                      saving ||
+                      !/^#[0-9A-F]{6}$/.test(nameColor) ||
+                      activeStops.length < 2
+                    }
+                    onClick={saveAppearance}
+                  >
+                    {saving ? t("Сохраняем…") : t("Сохранить изменения")}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <section id="profile-games" className="profile-ledger studio-account-section">
+              <header>
+                <p>{t("Серверы")}</p>
+                <h2>{t("Данные серверов")}</h2>
+              </header>
+              <p className="store-message">
+                 {t("Ник, тег, дизайн ника, игровое время и покупки учитываются отдельно для каждого сервера.")} </p>
+              <div className="server-profile-grid">
+                {NEXUS_SERVERS.map((server) => (
+                  <article
+                    className={server.state === "АКТИВЕН" ? "" : "is-future"}
+                    key={server.id}
+                  >
+                    <header>
+                      <div>
+                        <b>{server.name}</b>
+                        <small>{server.platform}</small>
+                      </div>
+                      <span>{t(server.state)}</span>
+                    </header>
+                    <div className="server-stat-grid">
+                      <div>
+                        <small>{t("НИК НА СЕРВЕРЕ")}</small>
+                        <strong>
+                          {server.id === "main"
+                            ? profile.minecraftNick
+                            : t("Не настроен")}
+                        </strong>
+                      </div>
+                      <div>
+                        <small>{t("НАГРАНО")}</small>
+                        <strong>
+                          {server.id === "main" ? t("Синхронизация") : t("0 мин")}
+                        </strong>
+                      </div>
+                      <div>
+                        <small>{t("ТЕГ И ДИЗАЙН")}</small>
+                        <strong>{t("Покупаются отдельно")}</strong>
+                      </div>
+                      <div>
+                        <small>{t("ПОКУПКИ")}</small>
+                        <strong>
+                          {server.state === "АКТИВЕН"
+                            ? t("Доступны")
+                            : t("После открытия")}
+                        </strong>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+            <section className="profile-ledger studio-account-section">
+              <header>
+                <p>{t("Разовые покупки")}</p>
+                <h2>{t("Магазин")}</h2>
+              </header>
+              <p className="store-message">
+                 {t("Дизайн ника и личный тег приобретаются отдельно. Каждая покупка даёт одно сохранение настроек. Игровые предметы после оплаты появятся в истории покупок для выдачи на выбранном сервере.")} </p>
+              <CosmeticCards />
+            </section>
+            <section className="profile-ledger profile-security studio-account-section">
+              <header>
+                <p>{t("Безопасность аккаунта")}</p>
+                <h2>{t("Пароль и доступ")}</h2>
+              </header>
+              <div className="ledger-single">
+                <article>
+                  <div>
+                    <b>{t("Забыли пароль или хотите его заменить?")}</b>
+                    <p>
+                       {t("Мы отправим одноразовый код на привязанную почту. Старый пароль нигде не отображается и не передаётся.")} </p>
+                  </div>
+                  <Link
+                    className="studio-button studio-button-primary"
+                    href="/login?mode=reset"
+                  >
+                     {t("ВОССТАНОВИТЬ ПАРОЛЬ")} </Link>
+                </article>
+              </div>
+            </section>
+            <section id="profile-activity" className="profile-ledger profile-activity studio-account-section">
+              <header>
+                <p>{t("История аккаунта")}</p>
+                <h2>{t("Последние действия")}</h2>
+              </header>
+              <div className="ledger-single">
+                <article>
+                  {activity.length ? (
+                    <ul>
+                      {activity.map((item, index) => (
+                        <li key={`${item.createdAt}-${index}`}>
+                          <div>
+                            <b>{t(item.detail)}</b>
+                            <small>
+                              {item.source.toUpperCase()} ·{" "}
+                              {dateTime.format(item.createdAt)}
+                            </small>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="ledger-empty">
+                      <b>{t("История пока пуста")}</b>
+                    </div>
+                  )}
+                </article>
+              </div>
+            </section>
+            {donations.length > 0 && (
+              <section className="profile-ledger studio-account-section">
+                <header>
+                  <p>{t("Поддержка проекта")}</p>
+                  <h2>{t("Покупки")}</h2>
+                </header>
+                <div className="ledger-single">
+                  <article>
+                    <ul>
+                      {donations.map((item, index) => (
+                        <li key={`${item.createdAt}-${index}`}>
+                          <div>
+                            <b>{item.title}</b>
+                            <small>{dateTime.format(item.createdAt)}</small>
+                          </div>
+                          <strong>
+                            {new Intl.NumberFormat(locale, {
+                              style: "currency",
+                              currency: item.currency,
+                            }).format(item.amountMinor / 100)}
+                          </strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </article>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </section>
+    </main>
+  );
 }
+

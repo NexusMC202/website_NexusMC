@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';
+test('unsafe whitelist mutations are closed before any credential or transport access, across callers',async()=>{
+ const b=await build({entryPoints:['db/minecraftServer.ts'],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'offline',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const env=new Proxy({},{get(){throw Error("credentials accessed");}});'}));}}]});
+ const api=await import('data:text/javascript;base64,'+Buffer.from(b.outputFiles[0].text).toString('base64'));const old=globalThis.fetch;globalThis.fetch=()=>{throw Error('network reached');};try{const results=await Promise.allSettled([api.allowMinecraftNick('FixtureAlice'),api.allowMinecraftNick('FixtureBob'),api.renameMinecraftNick('FixtureAlice','FixtureNew')]);assert.ok(results.every(r=>r.status==='rejected'&&r.reason.message==='WHITELIST_PROVIDER_CONTRACT_REQUIRED'));}finally{globalThis.fetch=old;}
+});

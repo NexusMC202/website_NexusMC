@@ -1,9 +1,27 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+export const authRateLimits = sqliteTable("auth_rate_limits", {
+  bucket: text("bucket").primaryKey(),
+  hits: integer("hits").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+}, table => [index("idx_auth_rate_limits_expiry").on(table.expiresAt)]);
+
+export const personalTags = sqliteTable("personal_tags", {
+  userId: text("user_id").primaryKey(),
+  styleJson: text("style_json").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
   minecraftNick: text("minecraft_nick").notNull(),
+  username: text("username").unique(),
+  displayName: text("display_name"),
+  avatar: text("avatar"),
+  updatedAt: integer("updated_at"),
+  status: text("status").notNull().default("active"),
+  tester: integer("tester").notNull().default(0),
   passwordHash: text("password_hash").notNull(),
   passwordSalt: text("password_salt").notNull(),
   createdAt: integer("created_at").notNull(),
@@ -80,3 +98,17 @@ export const accountSecurityEvents = sqliteTable("account_security_events", {
   index("idx_account_security_events_ip_time").on(table.ipHash, table.createdAt),
   index("idx_account_security_events_device_time").on(table.deviceHash, table.createdAt),
 ]);
+
+export const gameLoginTickets = sqliteTable("game_login_tickets", {
+  ticketHash: text("ticket_hash").primaryKey(),
+  userId: text("user_id").notNull(),
+  minecraftNick: text("minecraft_nick").notNull(),
+  username: text("username").unique(),
+  displayName: text("display_name"),
+  avatar: text("avatar"),
+  updatedAt: integer("updated_at"),
+  status: text("status").notNull().default("active"),
+  tester: integer("tester").notNull().default(0),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, table => [index("idx_game_login_tickets_expiry").on(table.expiresAt)]);

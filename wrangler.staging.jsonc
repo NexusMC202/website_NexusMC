@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "nexusmc-control-plane-staging",
+  "main": "./dist/server/index.js",
+  "compatibility_date": "2026-08-18",
+  "compatibility_flags": ["nodejs_compat"],
+  "no_bundle": true,
+  "workers_dev": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/*.js"] }],
+  "vars": { "NEXUS_ENVIRONMENT": "staging", "NEXUS_TESTER_ONLY": "true", "EMAIL_DELIVERY": "resend", "CATALOGUE_KEY_ID": "nexus-staging-2026-01" },
+  "assets": { "directory": "./dist/client" },
+  "d1_databases": [{
+    "binding": "DB", "database_name": "nexusmc-control-plane-staging",
+    "database_id": "1a804a25-8425-4ab8-a0a1-d747b8d7c21a", "migrations_dir": "./drizzle"
+  }],
+  "r2_buckets": [{
+    "binding": "ARTIFACTS", "bucket_name": "nexusmc-control-plane-staging-artifacts"
+  }],
+  "observability": { "enabled": true }
+}

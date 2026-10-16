@@ -1,80 +1,72 @@
+import { accountCredentials, registrationPayload } from "../../../../db/accountPolicy";
 import { env } from "cloudflare:workers";
-import { accountSecuritySignals, checkRegistrationProtection, ensureAuthTables, hashPassword, hashVerificationCode, recordAccountSecurityEvent, recordUserActivity, sessionCookie } from "../../../../db/auth";
-import { allowMinecraftNick } from "../../../../db/minecraftServer";
+import { accountSecuritySignals, checkRegistrationProtection, accountResponse, ensureAuthTables, hashPassword, hashVerificationCode, recordAccountSecurityEvent, recordUserActivity, sessionCookie } from "../../../../db/auth";
 
 export async function POST(request: Request) {
-  await ensureAuthTables();
+  const gate = await guardAuthRequest(request, "register");
+  if (gate instanceof Response) return gate;
+  request = gate;
   const contentType = request.headers.get("content-type") ?? "";
-  const payload = contentType.includes("multipart/form-data") ? await request.formData() : await request.json() as Record<string,string>;
-  const email = String(payload instanceof FormData ? payload.get("email") ?? "" : payload.email ?? "");
-  const password = String(payload instanceof FormData ? payload.get("password") ?? "" : payload.password ?? "");
-  const minecraftNick = String(payload instanceof FormData ? payload.get("minecraftNick") ?? "" : payload.minecraftNick ?? "");
-  const challengeId = String(payload instanceof FormData ? payload.get("challengeId") ?? "" : payload.challengeId ?? "");
-  const verificationCode = String(payload instanceof FormData ? payload.get("verificationCode") ?? "" : payload.verificationCode ?? "");
-  const deviceId = String(payload instanceof FormData ? payload.get("deviceId") ?? "" : payload.deviceId ?? "");
-  const cleanEmail = email?.trim().toLowerCase();
-  const cleanNick = minecraftNick?.trim();
-  if (!cleanEmail || !cleanNick || !/^[A-Za-z0-9_]{3,16}$/.test(cleanNick) || !password || password.length < 8) {
-    return Response.json({ error: "Заполните поля. Ник: 3–16 латинских букв, цифр или _. Пароль — минимум 8 символов." }, { status: 400 });
+  let payload;
+  try { payload = registrationPayload(contentType.includes("multipart/form-data") ? await request.formData() : await request.json()); }
+  catch { return accountResponse({error:"Некорректные поля запроса."},{status:400}); }
+  const {email = "", password = "", challengeId = "", verificationCode = "", deviceId = ""} = payload;
+  let fields;
+  try {
+    fields = accountCredentials(email, password);
+  } catch (error) {
+    return accountResponse({ error: error instanceof Error ? error.message : "Некорректные данные." }, { status: 400 });
   }
+  const cleanEmail = fields.email;
+
   if (!challengeId || !/^\d{6}$/.test(verificationCode)) {
-    return Response.json({ error: "Введите шестизначный код из письма." }, { status: 400 });
+    return accountResponse({ error: "Введите шестизначный код из письма." }, { status: 400 });
   }
+  await ensureAuthTables();
   let signals;
   try { signals = await accountSecuritySignals(request, deviceId); }
-  catch { return Response.json({ error: "Не удалось подтвердить устройство. Обновите страницу." }, { status: 400 }); }
-  const challenge = await env.DB.prepare("SELECT email,code_hash,attempts,expires_at,device_hash,ip_hash FROM email_verification_codes WHERE id=?")
-    .bind(challengeId).first<Record<string, string | number>>();
-  if (!challenge || String(challenge.email).toLowerCase() !== cleanEmail || Number(challenge.expires_at) < Date.now() || Number(challenge.attempts) >= 5) {
-    return Response.json({ error: "Код истёк. Запросите новый код." }, { status: 400 });
+  catch { return accountResponse({ error: "Не удалось подтвердить устройство. Обновите страницу." }, { status: 400 }); }
+  const challenge = await env.DB.prepare("UPDATE email_verification_codes SET attempts=attempts+1 WHERE id=? AND lower(email)=? AND expires_at>=? AND attempts<5 RETURNING email,code_hash,device_hash,ip_hash")
+    .bind(challengeId, cleanEmail, Date.now()).first<Record<string, string | number>>();
+  if (!challenge) {
+    return accountResponse({ error: "Код истёк. Запросите новый код." }, { status: 400 });
   }
   if (challenge.device_hash !== signals.deviceHash || challenge.ip_hash !== signals.ipHash) {
-    return Response.json({ error: "Регистрацию нужно завершить на том же устройстве и подключении." }, { status: 403 });
+    return accountResponse({ error: "Регистрацию нужно завершить на том же устройстве и подключении." }, { status: 403 });
   }
   const suppliedHash = await hashVerificationCode(challengeId, verificationCode);
   if (suppliedHash !== challenge.code_hash) {
-    await env.DB.prepare("UPDATE email_verification_codes SET attempts=attempts+1 WHERE id=?").bind(challengeId).run();
-    return Response.json({ error: "Неверный код подтверждения." }, { status: 400 });
+    return accountResponse({ error: "Неверный код подтверждения." }, { status: 400 });
   }
   const exists = await env.DB.prepare(
-    "SELECT email,minecraft_nick FROM users WHERE lower(email) = ? OR lower(minecraft_nick) = ? LIMIT 1"
-  ).bind(cleanEmail, cleanNick.toLowerCase()).first<Record<string,string>>();
+    "SELECT email FROM users WHERE lower(email) = ? LIMIT 1"
+  ).bind(cleanEmail).first<Record<string,string>>();
   if (exists) {
-    const nickTaken = exists.minecraft_nick?.toLowerCase() === cleanNick.toLowerCase();
-    return Response.json({ error: nickTaken ? "Этот Minecraft-ник уже привязан к аккаунту." : "Аккаунт с такой почтой уже существует." }, { status: 409 });
+    return accountResponse({error:"Аккаунт с такой почтой уже существует."},{status:409});
   }
   const protectionError = await checkRegistrationProtection(signals.deviceHash, signals.ipHash);
-  if (protectionError) return Response.json({ error: protectionError }, { status: 409 });
+  if (protectionError) return accountResponse({ error: protectionError }, { status: 409 });
   const id = crypto.randomUUID();
   try {
     const secured = await hashPassword(password);
     const session = crypto.randomUUID();
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO users (id,email,minecraft_nick,password_hash,password_salt,created_at,skin_key) VALUES (?,?,?,?,?,?,?)")
-        .bind(id, cleanEmail, cleanNick, secured.hash, secured.salt, Date.now(), null),
-      env.DB.prepare("DELETE FROM email_verification_codes WHERE id=?").bind(challengeId),
-      env.DB.prepare("INSERT INTO sessions (id,user_id,remaining_entries,expires_at,created_at) VALUES (?,?,?,?,?)")
-        .bind(session, id, 2, Date.now() + 2592000000, Date.now()),
-      env.DB.prepare("INSERT INTO account_device_links (device_hash,user_id,source,created_at,last_seen_at) VALUES (?,?,?,?,?)")
-        .bind(signals.deviceHash, id, "website", Date.now(), Date.now()),
+    const committed = await env.DB.batch([
+      env.DB.prepare("INSERT INTO users (id,email,minecraft_nick,password_hash,password_salt,created_at,skin_key,username,display_name,updated_at) SELECT ?,?,'',?,?,?,?,NULL,NULL,? FROM email_verification_codes WHERE id=? AND code_hash=? AND expires_at>=? AND attempts<=5 AND device_hash=? AND ip_hash=? RETURNING id")
+        .bind(id, cleanEmail, secured.hash, secured.salt, Date.now(), null, Date.now(), challengeId, suppliedHash, Date.now(), signals.deviceHash, signals.ipHash),
+      env.DB.prepare("DELETE FROM email_verification_codes WHERE id=? AND EXISTS(SELECT 1 FROM users WHERE id=?)").bind(challengeId,id),
+      env.DB.prepare("INSERT INTO sessions (id,user_id,remaining_entries,expires_at,created_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=?)")
+        .bind(session, id, 2, Date.now() + 2592000000, Date.now(),id),
+      env.DB.prepare("INSERT INTO account_device_links (device_hash,user_id,source,created_at,last_seen_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=?)")
+        .bind(signals.deviceHash, id, "website", Date.now(), Date.now(),id),
     ]);
+    if(!committed[0].results.length)return accountResponse({error:"Код истёк или уже использован. Запросите новый код."},{status:400});
     await recordAccountSecurityEvent(signals.deviceHash, signals.ipHash, "REGISTER_SUCCESS");
     await recordUserActivity(id, "registration", "Аккаунт NEXUS создан", "website");
-    // Registration is already committed at this point. A temporary hosting
-    // outage must not lose the account; the failure is observable and can be
-    // reconciled, while successful calls update the live whitelist instantly.
-    try {
-      await allowMinecraftNick(cleanNick);
-    } catch (serverSyncError) {
-      console.error(JSON.stringify({
-        event: "minecraft_whitelist_sync_failed",
-        minecraftNick: cleanNick,
-        error: serverSyncError instanceof Error ? serverSyncError.message : "unknown",
-      }));
-    }
-    return Response.json({ ok: true, user: { email: cleanEmail, minecraftNick: cleanNick }, remainingEntries: 2 }, { headers: { "Set-Cookie": sessionCookie(session) } });
+    return accountResponse({ ok: true, user: { email: cleanEmail, minecraftNick: "", profileCompleted:false }, remainingEntries: 2 }, { headers: { "Set-Cookie": sessionCookie(session) } });
   } catch (registrationError) {
-    console.error(JSON.stringify({ event: "registration_failed", error: registrationError instanceof Error ? registrationError.message : "unknown" }));
-    return Response.json({ error: "Не удалось завершить регистрацию. Повторите попытку через несколько секунд." }, { status: 500 });
+    if(String(registrationError).includes("UNIQUE constraint"))return accountResponse({error:"Аккаунт с такой почтой или устройства уже существует."},{status:409});
+    console.error(JSON.stringify({ event: "registration_failed" }));
+    return accountResponse({ error: "Не удалось завершить регистрацию. Повторите попытку через несколько секунд." }, { status: 500 });
   }
 }
+import { guardAuthRequest } from "../../../../db/authRateLimit";

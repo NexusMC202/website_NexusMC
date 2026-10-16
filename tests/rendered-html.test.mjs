@@ -2,11 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-test("home presents both official NEXUS worlds", async () => {
-  const source = await readFile("app/page.tsx", "utf8");
+test("home presents the launcher and current NEXUS worlds", async () => {
+  const source = await readFile("app/light-home.tsx", "utf8");
   assert.match(source, /GEARMORPH/);
-  assert.match(source, /AURION/);
-  assert.match(source, /СОЗДАТЬ АККАУНТ/);
+  assert.match(source, /ARCHVALE/);
+  assert.match(source, /PINEWOOD/);
+  assert.match(source, /ELDERFALL/);
+  assert.match(source, /IRONVEIL/);
+  assert.match(source, /Что будем искать сегодня/);
+  assert.match(source, /Скачать лаунчер/);
+  assert.match(source, /Создать аккаунт/);
 });
 
 test("player skins are managed only from the profile", async () => {
@@ -17,8 +22,9 @@ test("player skins are managed only from the profile", async () => {
   ]);
   assert.doesNotMatch(login, /accept="image\/png"/);
   assert.match(login, /СКИН УСТАНАВЛИВАЕТСЯ ПОСЛЕ РЕГИСТРАЦИИ/);
-  assert.match(profile, /ЗАМЕНИТЬ СКИН/);
-  assert.match(api, /width !== 64/);
+  assert.match(profile, /Сменить скин/);
+  assert.match(api, /validSkinPng\(bytes\)/);
+  assert.match(await readFile('db/skinPng.ts','utf8'), /width!==64/);
   assert.match(api, /env\.SKINS\.put/);
 });
 
@@ -43,9 +49,12 @@ test("password recovery uses an emailed one-time code", async () => {
   assert.match(login, /ЗАБЫЛИ ПАРОЛЬ/);
   assert.match(login, /СОХРАНИТЬ НОВЫЙ ПАРОЛЬ/);
   assert.match(requestReset, /password_reset_codes/);
-  assert.match(requestReset, /восстановление аккаунта NEXUS/);
+  assert.match(requestReset, /verificationMailer/);
+  assert.match(requestReset, /purpose:'reset'/);
+  assert.match(await readFile('app/i18n/ru.json','utf8'), /восстановление аккаунта NEXUS/);
   assert.match(confirmReset, /hashPassword/);
-  assert.match(confirmReset, /DELETE FROM sessions/);
+  assert.match(confirmReset, /"sessions", "launcher_sessions", "game_login_tickets"/);
+  assert.match(confirmReset, /DELETE FROM \$\{table\}/);
 });
 
 test("nickname cosmetics UI is entitlement driven", async () => {
@@ -59,7 +68,9 @@ test("nickname cosmetics UI is entitlement driven", async () => {
 test("cosmetic backend rejects unowned and invalid gradients", async () => {
   const route = await readFile("app/api/profile/name-style/route.ts", "utf8");
   const model = await readFile("db/cosmetics.ts", "utf8");
-  assert.match(route, /COSMETIC_NOT_OWNED/);
+  assert.match(route, /cosmeticReplay\(env.DB/);
+  const replay = await readFile("db/cosmeticReplay.ts", "utf8");
+  assert.match(replay, /COSMETIC_NOT_OWNED/);
   assert.match(route, /INVALID_GRADIENT/);
   assert.match(model, /stops\.length<2\|\|v\.stops\.length>5/);
 });

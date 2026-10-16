@@ -1,0 +1,52 @@
+[
+  {
+    "name": "A login",
+    "status": 200
+  },
+  {
+    "name": "A creates ticket",
+    "status": 201
+  },
+  {
+    "name": "B login",
+    "status": 200
+  },
+  {
+    "name": "B identity",
+    "status": 200,
+    "code": "other"
+  },
+  {
+    "name": "B GET messages",
+    "status": 404,
+    "code": "TICKET_NOT_FOUND"
+  },
+  {
+    "name": "B POST messages",
+    "status": 404,
+    "code": "TICKET_NOT_FOUND"
+  },
+  {
+    "name": "B POST close",
+    "status": 404,
+    "code": "TICKET_NOT_FOUND"
+  },
+  {
+    "name": "B POST reopen",
+    "status": 404,
+    "code": "TICKET_NOT_FOUND"
+  },
+  {
+    "name": "A relogin",
+    "status": 200
+  },
+  {
+    "name": "A history intact",
+    "status": 200
+  },
+  {
+    "name": "PASS",
+    "status": 200,
+    "code": "One original message, unchanged status/version"
+  }
+]

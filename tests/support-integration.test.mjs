@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import ts from 'typescript';
+import {Miniflare} from 'miniflare';
+const source=await readFile('db/support/service.ts','utf8');
+const serviceModule=await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64')}`);
+test('isolated real D1 support round trip, ownership, dedup, leases, staff revocation and uncertain delivery',async()=>{
+ const mf=new Miniflare({modules:true,d1Databases:['DB'],script:'export default {fetch(){return new Response("fixture")}}'});
+ try{
+  const db=await mf.getD1Database('DB');
+  await db.prepare('CREATE TABLE users(id TEXT PRIMARY KEY,status TEXT)').run();
+  for(const id of ['alice','bob','staff'])await db.prepare("INSERT INTO users VALUES(?,'active')").bind(id).run();
+  const sql=await readFile('drizzle/0021_nexus_support.sql','utf8');for(const statement of sql.replace(/--[^\n]*/g,'').split(';').filter(x=>x.trim()))await db.prepare(statement).run();
+  const api=serviceModule.support(db),alice={id:'alice',source:'launcher'},bob={id:'bob',source:'website'},dest={botId:'1',chatId:'-100123',topicId:'42'};
+  const ticket=await api.create(alice,{subject:'Java issue',text:'Please help'},'create-test-123');
+  assert.equal(ticket.status,'waiting_for_staff');
+  assert.equal((await api.create(alice,{subject:'Java issue',text:'Please help'},'create-test-123')).id,ticket.id);
+  await assert.rejects(api.create(alice,{subject:'Other issue',text:'Please help'},'create-test-123'),e=>e.code==='IDEMPOTENCY_CONFLICT');
+  await assert.rejects(api.history(bob,ticket.id),e=>e.status===404);
+  const claims=await Promise.all([api.claim(dest),api.claim(dest)]);assert.equal(claims.reduce((n,c)=>n+c.tasks.length,0),1);
+  const task=claims.flatMap(c=>c.tasks)[0];await assert.rejects(api.begin(task.id,'wrong'),e=>e.code==='LEASE_LOST');
+  await api.begin(task.id,task.lease_token);
+  await api.result(task.id,{leaseToken:task.lease_token,outcome:'delivered',messageId:'100'},dest);
+  await api.result(task.id,{leaseToken:task.lease_token,outcome:'delivered',messageId:'100'},dest);
+  await db.prepare("INSERT INTO nexus_support_staff VALUES('staff','99',1,1,'alice',0)").run();
+  const reply={eventId:'telegram:1:321',actorId:'99',chatId:dest.chatId,topicId:dest.topicId,replyToMessageId:'100',text:'Install Java 21'};
+  await api.event(reply,dest);await api.event(reply,dest);
+  assert.equal((await api.history(alice,ticket.id)).messages.length,2);
+  await api.event({...reply,eventId:'telegram:1:assign',action:'assign',text:'/support_assign'},dest);
+  assert.equal((await api.history(alice,ticket.id)).ticket.assigned_user_id,'staff');
+  await api.event({...reply,eventId:'telegram:1:close',action:'close',text:'/support_close'},dest);
+  assert.equal((await api.history(alice,ticket.id)).ticket.status,'closed');
+  await api.event({...reply,eventId:'telegram:1:reopen',action:'reopen',text:'/support_reopen'},dest);
+  await db.prepare("UPDATE nexus_support_staff SET can_reply=0").run();await assert.rejects(api.event({...reply,eventId:'telegram:1:322'},dest),e=>e.status===403);
+  await api.message(alice,ticket.id,{text:'Thank you',version:(await api.history(alice,ticket.id)).ticket.version},'reply-test-123');
+  const second=(await api.claim(dest)).tasks[0];await api.begin(second.id,second.lease_token);
+  await api.result(second.id,{leaseToken:second.lease_token,outcome:'uncertain',errorCode:'TIMEOUT'},dest);assert.equal((await api.claim(dest)).tasks.length,0);
+  await db.prepare("UPDATE nexus_support_staff SET can_reply=1").run();await api.reconcile(second.id,{actorId:'99',outcome:'delivered',messageId:'101'},dest);
+  const current=(await api.history(alice,ticket.id)).ticket;await api.status(alice,ticket.id,true,current.version);
+  await assert.rejects(api.message(alice,ticket.id,{text:'Closed',version:(await api.history(alice,ticket.id)).ticket.version},'closed-test-123'),e=>e.code==='TICKET_CLOSED');
+  const closed=(await api.history(alice,ticket.id)).ticket;await api.status(alice,ticket.id,false,closed.version);
+  await assert.rejects(api.message(alice,ticket.id,{text:'x'.repeat(4001),version:(await api.history(alice,ticket.id)).ticket.version},'long-test-123'),e=>e.status===422);
+  assert.equal((await api.list(alice)).tickets.length,1);
+  // A leased task may be reclaimed; its former token cannot begin or commit.
+  await api.message(alice,ticket.id,{text:'Retry delivery',version:(await api.history(alice,ticket.id)).ticket.version},'lease-expiry-test');const leased=(await api.claim(dest)).tasks[0];
+  await db.prepare('UPDATE nexus_support_outbox SET lease_until=0 WHERE id=?').bind(leased.id).run();
+  const renewed=(await api.claim(dest)).tasks[0];assert.equal(renewed.id,leased.id);assert.notEqual(renewed.lease_token,leased.lease_token);
+  await assert.rejects(api.begin(leased.id,leased.lease_token),e=>e.code==='LEASE_LOST');
+  await api.begin(renewed.id,renewed.lease_token);await db.prepare('UPDATE nexus_support_outbox SET lease_until=0 WHERE id=?').bind(renewed.id).run();
+  assert.equal((await api.claim(dest)).tasks.length,0);assert.equal((await api.history(alice,ticket.id)).deliveries.find(r=>r.id===leased.id).delivery,'uncertain');
+  await assert.rejects(api.result(renewed.id,{leaseToken:renewed.lease_token,outcome:'delivered',messageId:'999'},dest),e=>e.code==='LEASE_LOST');
+  const resolution={eventId:'reconcile-retry-test',actorId:'99',outcome:'retry'};
+  await api.reconcile(leased.id,resolution,dest);await api.reconcile(leased.id,resolution,dest);
+  const ready=await api.claim(dest);assert.equal(ready.tasks.length,1);
+
+  // Failed delivery blocks successors until a manager explicitly recovers it.
+  const failing=ready.tasks[0];
+  await api.begin(failing.id,failing.lease_token);
+  await api.result(failing.id,{leaseToken:failing.lease_token,outcome:'failed',errorCode:'TELEGRAM_REJECTED'},dest);
+  await api.message(alice,ticket.id,{text:'After failure',version:(await api.history(alice,ticket.id)).ticket.version},'after-failure-test');
+  assert.equal((await api.claim(dest)).tasks.length,0);
+  await assert.rejects(api.reconcile(failing.id,{actorId:'1',eventId:'unauthorized-retry',outcome:'retry'},dest),e=>e.status===403);
+  await db.prepare('UPDATE nexus_support_staff SET can_manage=0').run();
+  await assert.rejects(api.reconcile(failing.id,{actorId:'99',eventId:'not-manager-retry',outcome:'retry'},dest),e=>e.status===403);
+  await db.prepare('UPDATE nexus_support_staff SET can_manage=1').run();
+  const recovery={actorId:'99',eventId:'failed-recovery-event',outcome:'retry'};
+  await Promise.all([api.reconcile(failing.id,recovery,dest),api.reconcile(failing.id,recovery,dest)]);
+  await api.reconcile(failing.id,recovery,dest);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM nexus_support_audit WHERE id=?').bind(await serviceModule.digest('audit:'+recovery.eventId)).first()).n,1);
+  const recovered=(await api.claim(dest)).tasks[0];assert.equal(recovered.id,failing.id);
+  await api.begin(recovered.id,recovered.lease_token);
+  await api.result(recovered.id,{leaseToken:recovered.lease_token,outcome:'uncertain'},dest);
+  assert.equal((await api.claim(dest)).tasks.length,0);
+  // Recovery of another state still requires fresh manager authorization.
+  await db.prepare('UPDATE nexus_support_staff SET can_manage=0').run();
+  await assert.rejects(api.reconcile(recovered.id,{actorId:'99',eventId:'uncertain-denied',outcome:'retry'},dest),e=>e.status===403);
+  assert.equal((await db.prepare('SELECT state FROM nexus_support_outbox WHERE id=?').bind(recovered.id).first()).state,'uncertain');
+  await db.prepare('UPDATE nexus_support_staff SET can_manage=1').run();
+  const distinct=await Promise.allSettled(['recovery-race-one','recovery-race-two'].map(eventId=>api.reconcile(recovered.id,{actorId:'99',eventId,outcome:'retry'},dest)));
+  assert.equal(distinct.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(distinct.filter(x=>x.status==='rejected'&&x.reason.status===409).length,1);
+  const again=(await api.claim(dest)).tasks[0];
+  await api.begin(again.id,again.lease_token);
+  await api.result(again.id,{leaseToken:again.lease_token,outcome:'failed'},dest);
+  await assert.rejects(api.reconcile(again.id,{actorId:'99',eventId:'failed-cannot-confirm',outcome:'delivered',messageId:'999'},dest),e=>e.status===422);
+  const failedRace=await Promise.allSettled(['failed-race-one','failed-race-two'].map(eventId=>api.reconcile(again.id,{actorId:'99',eventId,outcome:'retry'},dest)));
+  assert.equal(failedRace.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(failedRace.filter(x=>x.status==='rejected'&&x.reason.status===409).length,1);
+  const finalTask=(await api.claim(dest)).tasks[0];
+  await api.begin(finalTask.id,finalTask.lease_token);
+  await api.result(finalTask.id,{leaseToken:finalTask.lease_token,outcome:'delivered',messageId:'102'},dest);
+  const successor=(await api.claim(dest)).tasks[0];
+  assert.ok(successor);assert.notEqual(successor.id,finalTask.id);
+
+ }finally{await mf.dispose();}
+});

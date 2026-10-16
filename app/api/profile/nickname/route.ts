@@ -1,33 +1,26 @@
 import { env } from "cloudflare:workers";
-import { authenticatedUser, ensureAuthTables, recordUserActivity } from "../../../../db/auth";
-import { offlineMinecraftUuid, renameMinecraftNick } from "../../../../db/minecraftServer";
+import { authenticatedUser, ensureAuthTables, readSessionId } from "../../../../db/auth";
+import { offlineMinecraftUuid } from "../../../../db/minecraftServer";
+import { nicknameIntent, NicknameIntentError } from "../../../../db/nicknameIntent";
+import { canChangeNickname } from "../../../../db/nicknameAccess";
 
 export async function PATCH(request: Request) {
+  const origin=request.headers.get("origin");
+  if(!origin || origin!==new URL(request.url).origin)return Response.json({error:"ORIGIN_REJECTED"},{status:403});
+  if(request.headers.get("content-type")?.split(';')[0].trim().toLowerCase()!=="application/json")return Response.json({error:"JSON_REQUIRED"},{status:415});
   await ensureAuthTables();
-  const user = await authenticatedUser(request);
-  if (!user) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
-  if (Number(user.is_admin) !== 1) return Response.json({ error: "OWNER_REQUIRED" }, { status: 403 });
-  const body = await request.json().catch(() => null) as { minecraftNick?: string } | null;
-  const minecraftNick = String(body?.minecraftNick ?? "").trim();
-  if (!/^[A-Za-z0-9_]{3,16}$/.test(minecraftNick)) {
-    return Response.json({ error: "Ник должен содержать 3–16 латинских букв, цифр или _." }, { status: 400 });
+  const user=await authenticatedUser(request),sessionId=readSessionId(request);
+  if(!user || !sessionId)return Response.json({error:"AUTH_REQUIRED"},{status:401});
+  if(!(await canChangeNickname(user.id, user.is_admin)))return Response.json({error:"NICKNAME_CHANGE_REQUIRED"},{status:403});
+  try{
+    const raw=await request.text();if(new TextEncoder().encode(raw).length>4096)throw new NicknameIntentError("BODY_TOO_LARGE",413);
+    const body=JSON.parse(raw);
+    if(!body || typeof body!=="object" || Array.isArray(body) || Object.keys(body).some(k=>k!=="minecraftNick") || typeof body.minecraftNick!=="string")throw new NicknameIntentError("INVALID_NICKNAME_INTENT",400);
+    const nick=body.minecraftNick.trim();
+    const result=await nicknameIntent(env.DB,{userId:String(user.id),sessionId,previousNick:user.minecraft_nick,nick,uuid:offlineMinecraftUuid(nick),key:request.headers.get("idempotency-key")??""});
+    return Response.json(result,{status:result.state==="FINALIZED"?200:409,headers:{"Cache-Control":"no-store"}});
+  }catch(error){
+    const code=error instanceof NicknameIntentError?error.code:error instanceof SyntaxError?"INVALID_JSON":"NICKNAME_INTENT_UNAVAILABLE";
+    return Response.json({error:code},{status:error instanceof NicknameIntentError?error.status:error instanceof SyntaxError?400:503,headers:{"Cache-Control":"no-store"}});
   }
-  const duplicate = await env.DB.prepare("SELECT id FROM users WHERE lower(minecraft_nick)=lower(?) AND id<>? LIMIT 1")
-    .bind(minecraftNick, user.id).first();
-  if (duplicate) return Response.json({ error: "Этот ник уже занят." }, { status: 409 });
-  const previousNick = user.minecraft_nick;
-  if (previousNick.toLowerCase() === minecraftNick.toLowerCase()) {
-    return Response.json({ ok: true, minecraftNick: previousNick });
-  }
-  try {
-    await renameMinecraftNick(previousNick, minecraftNick);
-  } catch (error) {
-    console.error(JSON.stringify({ event: "owner_nickname_whitelist_failed", previousNick, minecraftNick, error: String(error) }));
-    return Response.json({ error: "Сервер не подтвердил новый ник. Изменение отменено." }, { status: 502 });
-  }
-  const minecraftUuid = offlineMinecraftUuid(minecraftNick);
-  await env.DB.prepare("UPDATE users SET minecraft_nick=?,minecraft_uuid=? WHERE id=?")
-    .bind(minecraftNick, minecraftUuid, user.id).run();
-  await recordUserActivity(user.id, "nickname", `Ник изменён: ${previousNick} → ${minecraftNick}`, "website");
-  return Response.json({ ok: true, minecraftNick, minecraftUuid });
 }

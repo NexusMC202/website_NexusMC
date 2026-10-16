@@ -50,6 +50,13 @@
       "when": 1787660968731,
       "tag": "0006_smiling_nightcrawler",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1788525958603,
+      "tag": "0013_auth_rate_limits",
+      "breakpoints": true
     }
   ]
 }

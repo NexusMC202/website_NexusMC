@@ -1,0 +1,32 @@
+{
+  "version": "0.9.24",
+  "channel": "stable",
+  "status": "unpublished-candidate",
+  "minimum_supported_version": "0.9.24",
+  "manual_upgrade_from": "0.9.23",
+  "trusted_update_keys": {
+    "nexus-launcher-updates-2026-01": "d81eb166b53a5707cbec61e1f07c9e5a423f483ee3414dc2f63dc199a609ee66"
+  },
+  "sha256": "808f97f69b426e6af1141498b8fd14556d1082aa0d3ae65ab702bb3206422c87",
+  "size": 83396285,
+  "available": false,
+  "published_at": null,
+  "url": "https://nexusmc.flux-productions.com/api/launcher/download/NexusLauncher-0.9.24.exe",
+  "zip": {
+    "file": "NEXUS-Launcher-v0.9.24.zip",
+    "size": 83058793,
+    "sha256": "b648638db719bf70f4b1176fb9d1f7aaa87b37210bafb163e1695a4f57dbb234"
+  },
+  "installer": {
+    "file": "NexusSetup.exe",
+    "size": 131007323,
+    "sha256": "9a50197fa75eb38c06fd7d3cde2b589635ce6d0756cedb59b29f82ac68ff331f"
+  },
+  "migration": "Пользователям 0.9.23 нужна одна ручная установка. Автообновления следующих версий требуют настройки ключа подписи перед публикацией.",
+  "notes": [
+    "Выбор Java и папки сборок",
+    "Проверка загружаемых файлов",
+    "Улучшения входа и восстановления пароля",
+    "Подготовка подписанных автообновлений с резервной копией"
+  ]
+}

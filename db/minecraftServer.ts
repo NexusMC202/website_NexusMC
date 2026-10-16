@@ -1,3 +1,4 @@
+import {approvedServiceURL,serviceFetch} from './serviceTransport';
 import { env } from "cloudflare:workers";
 import { createHash } from "node:crypto";
 
@@ -16,67 +17,24 @@ export function offlineMinecraftUuid(minecraftNick: string): string {
 }
 
 /** Add a verified NEXUS identity using the offline UUID used by the launcher. */
-export async function allowMinecraftNick(minecraftNick: string): Promise<void> {
-  if (!/^[A-Za-z0-9_]{3,16}$/.test(minecraftNick)) throw new Error("invalid Minecraft nick");
-  const serverEnv = env as unknown as ServerEnv;
-  const token = serverEnv.BISQUIT_API_TOKEN;
-  const serverId = serverEnv.BISQUIT_SERVER_ID;
-  if (!token || !serverId) throw new Error("Minecraft server integration is not configured");
-  const panel = (serverEnv.BISQUIT_PANEL_URL || "https://mgr.bisquit.host").replace(/\/$/, "");
-  const serverApi = `${panel}/api/client/servers/${encodeURIComponent(serverId)}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
-  const currentResponse = await fetch(`${serverApi}/files/contents?file=${encodeURIComponent("/whitelist.json")}`, { headers });
-  if (!currentResponse.ok) throw new Error(`Minecraft whitelist read returned HTTP ${currentResponse.status}`);
-  const raw = await currentResponse.json() as Array<{ uuid: string; name: string }>;
-  const entries = Array.isArray(raw) ? raw.filter(item => item && typeof item.name === "string") : [];
-  const entry = { uuid: offlineMinecraftUuid(minecraftNick), name: minecraftNick };
-  const existing = entries.findIndex(item => item.name.toLowerCase() === minecraftNick.toLowerCase());
-  if (existing >= 0) entries[existing] = entry;
-  else entries.push(entry);
-
-  const writeResponse = await fetch(`${serverApi}/files/write?file=${encodeURIComponent("/whitelist.json")}`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
-    body: JSON.stringify(entries, null, 2),
-  });
-  if (!writeResponse.ok) throw new Error(`Minecraft whitelist write returned HTTP ${writeResponse.status}`);
-  const reloadResponse = await fetch(`${serverApi}/command`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "whitelist reload" }),
-  });
-  if (!reloadResponse.ok) throw new Error(`Minecraft whitelist reload returned HTTP ${reloadResponse.status}`);
+export async function allowMinecraftNick(minecraftNick:string):Promise<void>{
+ if(!/^[A-Za-z0-9_]{3,16}$/.test(minecraftNick))throw Error('INVALID_MINECRAFT_NICK');
+ // Whole-file REST overwrite has no CAS across Workers or external writers.
+ // Closed until an authoritative idempotent provider implements WhitelistProvider.
+ throw Error('WHITELIST_PROVIDER_CONTRACT_REQUIRED');
+}
+export async function renameMinecraftNick(previousNick:string,minecraftNick:string):Promise<void>{
+ if(!/^[A-Za-z0-9_]{3,16}$/.test(previousNick)||!/^[A-Za-z0-9_]{3,16}$/.test(minecraftNick))throw Error('INVALID_MINECRAFT_NICK');
+ throw Error('WHITELIST_PROVIDER_CONTRACT_REQUIRED');
 }
 
-/** Atomically replace a player's whitelist identity after an owner-approved rename. */
-export async function renameMinecraftNick(previousNick: string, minecraftNick: string): Promise<void> {
-  if (!/^[A-Za-z0-9_]{3,16}$/.test(previousNick) || !/^[A-Za-z0-9_]{3,16}$/.test(minecraftNick)) {
-    throw new Error("invalid Minecraft nick");
-  }
-  const serverEnv = env as unknown as ServerEnv;
-  const token = serverEnv.BISQUIT_API_TOKEN;
-  const serverId = serverEnv.BISQUIT_SERVER_ID;
-  if (!token || !serverId) throw new Error("Minecraft server integration is not configured");
-  const panel = (serverEnv.BISQUIT_PANEL_URL || "https://mgr.bisquit.host").replace(/\/$/, "");
-  const serverApi = `${panel}/api/client/servers/${encodeURIComponent(serverId)}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
-  const currentResponse = await fetch(`${serverApi}/files/contents?file=${encodeURIComponent("/whitelist.json")}`, { headers });
-  if (!currentResponse.ok) throw new Error(`Minecraft whitelist read returned HTTP ${currentResponse.status}`);
-  const raw = await currentResponse.json() as Array<{ uuid: string; name: string }>;
-  const entries = (Array.isArray(raw) ? raw : []).filter(item =>
-    item && typeof item.name === "string" && item.name.toLowerCase() !== previousNick.toLowerCase() && item.name.toLowerCase() !== minecraftNick.toLowerCase()
-  );
-  entries.push({ uuid: offlineMinecraftUuid(minecraftNick), name: minecraftNick });
-  const writeResponse = await fetch(`${serverApi}/files/write?file=${encodeURIComponent("/whitelist.json")}`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
-    body: JSON.stringify(entries, null, 2),
-  });
-  if (!writeResponse.ok) throw new Error(`Minecraft whitelist write returned HTTP ${writeResponse.status}`);
-  const reloadResponse = await fetch(`${serverApi}/command`, {
-    method: "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "whitelist reload" }),
-  });
-  if (!reloadResponse.ok) throw new Error(`Minecraft whitelist reload returned HTTP ${reloadResponse.status}`);
+export async function runMinecraftCommand(command:string):Promise<void>{
+  if(!/^[a-z0-9_:\- .]{1,180}$/i.test(command))throw new Error("invalid Minecraft command");
+  const serverEnv=env as unknown as ServerEnv;
+  const panel=approvedServiceURL(serverEnv.BISQUIT_PANEL_URL??'https://mgr.bisquit.host',['https://mgr.bisquit.host']);
+  if(panel.pathname!=='/'||panel.search)throw Error('SERVICE_ORIGIN_REJECTED');
+  const token=serverEnv.BISQUIT_API_TOKEN,serverId=serverEnv.BISQUIT_SERVER_ID;
+  if(!token||!serverId)throw new Error("Minecraft server integration is not configured");
+  const response=await serviceFetch(`${panel.origin}/api/client/servers/${encodeURIComponent(serverId)}/command`,{method:"POST",headers:{Authorization:`Bearer ${token}`,Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify({command})},['https://mgr.bisquit.host']);
+  if(!response.ok)throw new Error(`Minecraft command returned HTTP ${response.status}`);
 }

@@ -1,0 +1,3 @@
+import { env } from "cloudflare:workers";
+import { apiError,jsonResponse,principal,requestId,requireCapability } from "../../../../../db/controlPlane";
+export async function GET(request:Request){const rid=requestId(request);try{const actor=await principal(request);requireCapability(actor,"review:read");const rows=await env.DB.prepare("SELECT id,project_id,revision,state,version,metadata_json,validation_json,assigned_reviewer_id,created_at,updated_at FROM world_submissions WHERE state IN ('SUBMITTED','UNDER_REVIEW','CHANGES_REQUESTED') ORDER BY updated_at ASC LIMIT 100").all();return jsonResponse({submissions:rows.results},200,rid)}catch(e){return apiError(e,rid)}}

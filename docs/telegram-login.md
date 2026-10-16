@@ -1,5 +1,11 @@
 # Telegram login bridge
 
+> Historical design document: the current account-first/email-verification site
+> does not expose the login bridge described below. Do not use this document as
+> evidence of active Telegram login APIs. The new Community integration is
+> documented in [community-integration.md](community-integration.md) and does not
+> change authentication or reuse this shared secret.
+
 Existing Nexus players can sign in without sharing their Minecraft password with
 the website.
 

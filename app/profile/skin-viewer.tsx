@@ -1,10 +1,12 @@
 "use client";
+import {useI18n} from "../i18n/provider";
 
 import { useEffect, useRef } from "react";
 
 type SkinModel = "default" | "slim";
 
 export function SkinViewer3D({ skinUrl, model, nick }: { skinUrl: string; model: SkinModel; nick: string }) {
+ const {t}=useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -24,7 +26,6 @@ export function SkinViewer3D({ skinUrl, model, nick }: { skinUrl: string; model:
         model,
         enableControls: true,
         animation: new WalkingAnimation(),
-        background: 0x09111f,
         fov: 46,
         zoom: 0.78,
         pixelRatio: "match-device",
@@ -51,7 +52,7 @@ export function SkinViewer3D({ skinUrl, model, nick }: { skinUrl: string; model:
   }, [skinUrl, model, nick]);
 
   return <div className="skin-viewer-wrap">
-    <canvas ref={canvasRef} aria-label={`Вращаемая 3D-модель скина ${nick}`} />
-    <span>ЗАЖМИТЕ И ВРАЩАЙТЕ · КОЛЕСО — МАСШТАБ</span>
+    <canvas ref={canvasRef} aria-label={t("Вращаемая 3D-модель скина {nick}",{nick})} />
+    <span>{t("ЗАЖМИТЕ И ВРАЩАЙТЕ · КОЛЕСО — МАСШТАБ")}</span>
   </div>;
 }

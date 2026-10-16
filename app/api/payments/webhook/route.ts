@@ -1,5 +1,21 @@
-import { env } from "cloudflare:workers";import { activateOrder,audit,revokeOrderEntitlements } from "../../../../db/store";
-const enc=new TextEncoder();function hex(bytes:ArrayBuffer){return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("")}
-async function sign(secret:string,payload:string){const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return hex(await crypto.subtle.sign("HMAC",key,enc.encode(payload)))}
-function same(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0}
-export async function POST(request:Request){const secret=(env as unknown as {PAYMENT_WEBHOOK_SECRET?:string}).PAYMENT_WEBHOOK_SECRET;if(!secret)return Response.json({error:"WEBHOOK_NOT_CONFIGURED"},{status:503});const raw=await request.text(),provided=request.headers.get("x-nexus-signature")||"";if(!same(await sign(secret,raw),provided.toLowerCase()))return Response.json({error:"INVALID_SIGNATURE"},{status:401});const body=JSON.parse(raw) as {eventId:string;eventType:string;orderId:string;providerPaymentId:string;amountMinor:number;currency:string};if(!body.eventId||!body.orderId)return Response.json({error:"INVALID_EVENT"},{status:400});const provider=(env as unknown as {PAYMENT_PROVIDER?:string}).PAYMENT_PROVIDER||"EXTERNAL";const duplicate=await env.DB.prepare("SELECT id FROM payment_events WHERE provider=? AND event_id=?").bind(provider,body.eventId).first();if(duplicate)return Response.json({ok:true,duplicate:true});const order=await env.DB.prepare("SELECT amount_minor,currency,status FROM orders WHERE id=?").bind(body.orderId).first<{amount_minor:number;currency:string;status:string}>();if(!order||order.amount_minor!==body.amountMinor||order.currency!==body.currency)return Response.json({error:"ORDER_MISMATCH"},{status:400});const hash=hex(await crypto.subtle.digest("SHA-256",enc.encode(raw)));await env.DB.prepare("INSERT INTO payment_events VALUES (?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),provider,body.eventId,body.providerPaymentId,body.eventType,hash,Date.now(),body.orderId,"RECEIVED").run();if(body.eventType==="PAID")await activateOrder(body.orderId,body.providerPaymentId);else if(body.eventType==="REFUNDED"){await env.DB.prepare("UPDATE orders SET status='REFUNDED',refunded_at=? WHERE id=? AND status='PAID'").bind(Date.now(),body.orderId).run();await revokeOrderEntitlements(body.orderId);await audit(null,"ORDER_REFUNDED","order",body.orderId)}else if(["FAILED","CANCELED"].includes(body.eventType))await env.DB.prepare("UPDATE orders SET status=? WHERE id=? AND status='PENDING'").bind(body.eventType,body.orderId).run();await env.DB.prepare("UPDATE payment_events SET status='PROCESSED' WHERE provider=? AND event_id=?").bind(provider,body.eventId).run();return Response.json({ok:true})}
+import {env} from 'cloudflare:workers';
+import {applyPaymentEvent,PaymentError,validatePaymentEvent} from '../../../../db/storePayment';
+export async function POST(request:Request){
+ try{
+  const config=env as unknown as {PAYMENT_WEBHOOK_SECRET?:string;PAYMENT_PROVIDER?:string};
+  if(!config.PAYMENT_WEBHOOK_SECRET||!config.PAYMENT_PROVIDER)throw new PaymentError('WEBHOOK_NOT_CONFIGURED',503);
+  if(!request.headers.get('content-type')?.startsWith('application/json'))throw new PaymentError('JSON_REQUIRED',415);
+  const reader=request.body?.getReader();if(!reader)throw new PaymentError('INVALID_EVENT',422);
+  let size=0;const chunks:Uint8Array[]=[];
+  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>32768){await reader.cancel();throw new PaymentError('BODY_TOO_LARGE',413);}chunks.push(value);}}finally{reader.releaseLock();}
+  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
+  const supplied=request.headers.get('x-nexus-signature')??'';
+  if(!/^[a-fA-F0-9]{64}$/.test(supplied))throw new PaymentError('INVALID_SIGNATURE',401);
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(config.PAYMENT_WEBHOOK_SECRET),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  const signature=Uint8Array.from(supplied.match(/../g)!,v=>parseInt(v,16));
+  if(!await crypto.subtle.verify('HMAC',key,signature,bytes))throw new PaymentError('INVALID_SIGNATURE',401);
+  let parsed:unknown;try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new PaymentError('INVALID_EVENT',422);}
+  const event=validatePaymentEvent(parsed),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  return Response.json(await applyPaymentEvent(event,config.PAYMENT_PROVIDER,hash),{headers:{'Cache-Control':'no-store'}});
+ }catch(e){const error=e instanceof PaymentError?e:new PaymentError('PAYMENT_STORAGE_UNAVAILABLE',503);return Response.json({error:error.code},{status:error.status,headers:{'Cache-Control':'no-store'}});}
+}

@@ -1,0 +1,40 @@
+{
+  "schema": 2,
+  "key_id": "nexus-launcher-updates-2026-01",
+  "release": {
+    "version": "0.9.24",
+    "channel": "stable",
+    "status": "release",
+    "minimum_supported_version": "0.9.24",
+    "manual_upgrade_from": "0.9.23",
+    "sha256": "808f97f69b426e6af1141498b8fd14556d1082aa0d3ae65ab702bb3206422c87",
+    "size": 83396285,
+    "available": true,
+    "published_at": "2026-09-04T18:30:57.654157+00:00",
+    "url": "https://nexusmc.flux-productions.com/api/launcher/download/NexusLauncher-0.9.24.exe",
+    "zip": {
+      "file": "NEXUS-Launcher-v0.9.24.zip",
+      "url": "https://nexusmc.flux-productions.com/api/launcher/download/NEXUS-Launcher-v0.9.24.zip",
+      "size": 83058793,
+      "sha256": "b648638db719bf70f4b1176fb9d1f7aaa87b37210bafb163e1695a4f57dbb234"
+    },
+    "installer": {
+      "file": "NexusSetup.exe",
+      "url": "https://nexusmc.flux-productions.com/api/launcher/download/NexusSetup-0.9.24.exe",
+      "size": 131007323,
+      "sha256": "9a50197fa75eb38c06fd7d3cde2b589635ce6d0756cedb59b29f82ac68ff331f"
+    },
+    "release_date": "2026-09-05",
+    "migration": "Если у вас установлена версия 0.9.23, это обновление необходимо установить вручную один раз. Следующие версии Nexus Launcher будут обновляться автоматически.",
+    "notes": [
+      "Автоматическое обновление лаунчера, начиная с версии 0.9.24",
+      "Выбор установленной Java и папки для игровых сборок",
+      "Улучшенная установка и импорт CurseForge-сборок",
+      "Более надёжное восстановление после неудачного обновления"
+    ],
+    "platform": "windows",
+    "arch": "x64",
+    "expires_at": "2026-09-18T18:30:57.654157+00:00"
+  },
+  "signature": "bV+iBJkb4qGQcjfCWwvq1HK16GA+9bFQJIUbMyJRkROH3xzlEjE9/RPijMuxWwOPB4NIyhaMagCZmiAOzIvsDQ=="
+}

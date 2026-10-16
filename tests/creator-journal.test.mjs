@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+test('actual Python journal and both consumer classes: offline temporary files, fake transport only',()=>{const r=spawnSync('C:/Users/Икрам/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe',['-I','-B','tests/test_creator_journal.py'],{encoding:'utf8',timeout:30000});assert.equal(r.status,0,r.stdout+r.stderr);});

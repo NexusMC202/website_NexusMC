@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {Miniflare} from 'miniflare';
+import {readFile} from 'node:fs/promises';
+const built=await build({entryPoints:['worker/index.ts'],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'offline-vinext',setup(b){b.onResolve({filter:/^vinext\//},a=>({path:a.path,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const handleImageOptimization=()=>{throw Error("unused")};export const DEFAULT_DEVICE_SIZES=[];export const DEFAULT_IMAGE_SIZES=[];export default {fetch(){throw Error("app forbidden")}};'}));}}]});
+const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+for(const mutation of ['none','key','revision','upload','delete-error'])test('actual Figura missing-object cleanup fence: '+mutation,async()=>{
+ let outbound=0;const mf=new Miniflare({modules:true,d1Databases:['DB'],script:'export default {fetch(){throw Error("app forbidden")}}',outboundService:()=>{outbound++;throw Error('network forbidden');}});
+ try{
+  const db=await mf.getD1Database('DB'),uuid='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+  await db.exec('CREATE TABLE users(id TEXT PRIMARY KEY,status TEXT,minecraft_uuid TEXT,skin_key TEXT); CREATE TABLE figura_sessions(token_hash TEXT,player_uuid TEXT,expires_at INTEGER); CREATE TABLE figura_avatars(player_uuid TEXT PRIMARY KEY,object_key TEXT,sha256 TEXT,equipped INTEGER,updated_at INTEGER);');
+  for(const q of (await readFile('drizzle/0034_upload_effect_ledger.sql','utf8')).split(';').filter(q=>q.trim()))await db.prepare(q).run();
+  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('fixture-token'))).toString('hex');
+  await db.prepare('INSERT INTO users(id,status,minecraft_uuid) VALUES(?,?,?)').bind('alice','active',uuid).run();await db.prepare('INSERT INTO figura_sessions VALUES(?,?,?)').bind(hash,uuid,Date.now()+60000).run();
+  for(const id of [uuid,other])await db.prepare('INSERT INTO figura_avatars VALUES(?,?,?,?,?)').bind(id,'old','hash',1,100).run();
+  if(mutation==='delete-error')await db.exec("CREATE TRIGGER fixture_delete_failure BEFORE DELETE ON figura_avatars BEGIN SELECT RAISE(ABORT,'fixture cleanup failure'); END;");
+  const pending=[],objects=new Map();const context={waitUntil:p=>pending.push(p.then(()=>({ok:true}),()=>({ok:false}))),passThroughOnException(){}};
+  const env={DB:db,SKINS:{async put(key,data){objects.set(key,new Uint8Array(data));},async get(key){assert.equal(key,'old');if(mutation==='key')await db.prepare('UPDATE figura_avatars SET object_key=?,updated_at=? WHERE player_uuid=?').bind('new',101,uuid).run();if(mutation==='revision')await db.prepare('UPDATE figura_avatars SET updated_at=? WHERE player_uuid=?').bind(101,uuid).run();if(mutation==='upload'){const put=await worker.fetch(new Request('https://fixture.invalid/api/figura/avatar',{method:'PUT',headers:{token:'fixture-token'},body:new Uint8Array([4,5,6])}),env,context);assert.equal(put.status,200,await put.text());}return null;},delete(){throw Error('R2 deletion forbidden');}}};
+  const response=await worker.fetch(new Request('https://fixture.invalid/api/figura/'+uuid+'/avatar',{headers:{token:'fixture-token'}}),env,context);assert.equal(response.status,404);const completion=await Promise.all(pending);assert.deepEqual(completion,[{ok:mutation!=='delete-error'}]);
+  const row=await db.prepare('SELECT * FROM figura_avatars WHERE player_uuid=?').bind(uuid).first();if(mutation==='none')assert.equal(row,null);else if(mutation==='upload'){assert.ok(row.object_key.startsWith('figura/avatars/'+uuid+'/'));assert.notEqual(row.object_key,'old');assert.deepEqual([...objects.get(row.object_key)],[4,5,6]);assert.equal((await db.prepare('SELECT state FROM upload_effects WHERE object_key=?').bind(row.object_key).first()).state,'BOUND');const again=await worker.fetch(new Request('https://fixture.invalid/api/figura/'+uuid+'/avatar',{headers:{token:'fixture-token'}}),{DB:db,SKINS:{get:async k=>({body:objects.get(k)})}},context);assert.equal(again.status,200);assert.deepEqual([...new Uint8Array(await again.arrayBuffer())],[4,5,6]);}else if(mutation==='delete-error'){assert.equal(row.object_key,'old');assert.equal(row.updated_at,100);}else{assert.ok(row);assert.equal(row.updated_at,101);assert.equal(row.object_key,mutation==='key'?'new':'old');}
+  assert.ok(await db.prepare('SELECT * FROM figura_avatars WHERE player_uuid=?').bind(other).first());assert.equal(outbound,0);
+  if(mutation==='none'){const repeat=await worker.fetch(new Request('https://fixture.invalid/api/figura/'+uuid+'/avatar',{headers:{token:'fixture-token'}}),env,{waitUntil:p=>pending.push(p),passThroughOnException(){}});assert.equal(repeat.status,404);await Promise.all(pending);}
+  const shared=await worker.fetch(new Request('https://fixture.invalid/api/figura/'+other+'/avatar',{headers:{token:'fixture-token'}}),{DB:db,SKINS:{get:async()=>({body:new Uint8Array([1,2,3])})}},{waitUntil:p=>pending.push(p),passThroughOnException(){}});assert.equal(shared.status,200);assert.deepEqual([...new Uint8Array(await shared.arrayBuffer())],[1,2,3]);
+ }finally{await mf.dispose();}
+});

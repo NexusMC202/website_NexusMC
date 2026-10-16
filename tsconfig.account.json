@@ -1,0 +1,1 @@
+{"extends":"./tsconfig.json","include":["db/accountPolicy.ts","db/schema.ts"],"exclude":["node_modules","dist","build",".vinext","work"],"compilerOptions":{"incremental":false}}

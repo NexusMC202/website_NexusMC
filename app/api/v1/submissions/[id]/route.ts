@@ -1,0 +1,2 @@
+import { apiError,jsonResponse,ownedSubmission,principal,requestId,requireCapability } from "../../../../../db/controlPlane";
+export async function GET(request:Request,{params}:{params:Promise<{id:string}>}){const rid=requestId(request);try{const actor=await principal(request);requireCapability(actor,"submission:read");const row=await ownedSubmission((await params).id,actor.id);return jsonResponse({submission:row},200,rid)}catch(e){return apiError(e,rid)}}

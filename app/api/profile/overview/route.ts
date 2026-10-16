@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
-import { authenticatedUser, ensureAuthTables } from "../../../../db/auth";
+import { accountResponse, authenticatedUser, ensureAuthTables } from "../../../../db/auth";
 
 export async function GET(request: Request) {
   await ensureAuthTables();
   const user = await authenticatedUser(request);
-  if (!user) return Response.json({ error: "Сначала войдите в аккаунт." }, { status: 401 });
+  if (!user) return accountResponse({ error: "Сначала войдите в аккаунт." }, { status: 401 });
 
   const [activity, donations] = await Promise.all([
     env.DB.prepare(
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     ).bind(user.id).all<Record<string, string | number>>(),
   ]);
 
-  return Response.json({
+  return accountResponse({
     activity: activity.results.map(row => ({
       kind: row.kind,
       detail: row.detail,
@@ -31,3 +31,4 @@ export async function GET(request: Request) {
     })),
   });
 }
+
